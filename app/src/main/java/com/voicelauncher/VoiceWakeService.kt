@@ -23,6 +23,8 @@ import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
+import kotlin.math.sqrt
 
 class VoiceWakeService : Service() {
 
@@ -32,7 +34,7 @@ class VoiceWakeService : Service() {
         const val ACTION_START = "com.voicelauncher.START"
         const val ACTION_STOP = "com.voicelauncher.STOP"
         private const val SAMPLE_RATE = 16000
-        private const val COMMAND_WINDOW_MS = 5500L
+        private const val COMMAND_WINDOW_MS = 6000L
     }
 
     private val running = AtomicBoolean(false)
@@ -43,6 +45,7 @@ class VoiceWakeService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        JarvisSpeaker.init(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val ch = NotificationChannel(
                 CHANNEL_ID,
@@ -60,6 +63,7 @@ class VoiceWakeService : Service() {
         if (intent?.action == ACTION_STOP) {
             running.set(false)
             worker?.interrupt()
+            JarvisOverlayService.hide(this)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -85,6 +89,7 @@ class VoiceWakeService : Service() {
         worker?.interrupt()
         ChatStore.setListening(false)
         ChatStore.setStatus("Stopped")
+        ChatStore.setOrbState("idle")
         super.onDestroy()
     }
 
@@ -130,6 +135,9 @@ class VoiceWakeService : Service() {
                     val read = audio.read(buf, 0, buf.size)
                     if (read <= 0) continue
 
+                    // Stream live loudness + 8 tone bands for the blue Jarvis waveform orb
+                    pushAudioMetrics(buf, read)
+
                     val wakeWord = Prefs.getWakeWord(this)
                     val now = System.currentTimeMillis()
                     if (rec.acceptWaveForm(buf, read)) {
@@ -141,13 +149,14 @@ class VoiceWakeService : Service() {
                             when (parsed.optString("action")) {
                                 "arm" -> {
                                     armedUntil = now + COMMAND_WINDOW_MS
-                                    ChatStore.setStatus("Wake word heard — listening…")
-                                    updateNotification("Listening for command…")
+                                    onWakeActivated()
                                 }
                                 "command" -> {
                                     val cmd = parsed.optString("command")
                                     armedUntil = 0L
                                     ChatStore.setStatus("Running: \"$cmd\"")
+                                    JarvisOverlayService.show(this)
+                                    ChatStore.setOverlayCaption("\"$cmd\"")
                                     serviceScope.launch {
                                         JarvisAgent.handleUserRequest(this@VoiceWakeService, cmd)
                                         val w = Prefs.getWakeWord(this@VoiceWakeService)
@@ -162,15 +171,21 @@ class VoiceWakeService : Service() {
                         val partial = extractField(rec.partialResult, "partial")
                         if (partial.isNotBlank() && partial.lowercase().contains(wakeWord)) {
                             armedUntil = now + COMMAND_WINDOW_MS
-                            ChatStore.setStatus("Wake word heard — listening…")
-                            updateNotification("Listening for command…")
+                            onWakeActivated()
+                        }
+                    } else {
+                        val partial = extractField(rec.partialResult, "partial")
+                        if (partial.isNotBlank()) {
+                            ChatStore.setOverlayCaption(partial)
                         }
                     }
 
                     if (armedUntil != 0L && now > armedUntil) {
                         armedUntil = 0L
+                        ChatStore.setOrbState("idle")
                         ChatStore.setStatus("Listening silently for \"$wakeWord\"")
                         updateNotification("Listening silently for \"$wakeWord\"")
+                        JarvisOverlayService.scheduleHide(this, 800L)
                     }
                 }
             } catch (t: Throwable) {
@@ -184,6 +199,46 @@ class VoiceWakeService : Service() {
                 ChatStore.setListening(false)
             }
         }, "JarvisWakeWorker").also { it.start() }
+    }
+
+    private fun onWakeActivated() {
+        ChatStore.setOrbState("listening")
+        ChatStore.setOverlayCaption("Listening…")
+        ChatStore.setStatus("Wake word heard — listening…")
+        updateNotification("Listening for command…")
+        JarvisOverlayService.show(this)
+    }
+
+    private fun pushAudioMetrics(buf: ByteArray, length: Int) {
+        val sampleCount = length / 2
+        if (sampleCount <= 0) return
+
+        var sumSq = 0.0
+        val bands = FloatArray(8)
+        val bandSize = maxOf(1, sampleCount / 8)
+
+        var prevSample = 0
+        for (i in 0 until sampleCount) {
+            val lo = buf[i * 2].toInt() and 0xFF
+            val hi = buf[i * 2 + 1].toInt()
+            val sample = (hi shl 8) or lo
+            val norm = sample / 32768.0
+            sumSq += norm * norm
+
+            // Mix amplitude & delta so higher-tone speech lights up outer wave bands
+            val delta = abs(sample - prevSample) / 32768.0
+            prevSample = sample
+            val bandIdx = (i / bandSize).coerceAtMost(7)
+            val energy = (abs(norm) * 0.65 + delta * 0.85).toFloat()
+            if (energy > bands[bandIdx]) bands[bandIdx] = energy
+        }
+
+        val rms = sqrt(sumSq / sampleCount).toFloat()
+        val boostedLevel = (rms * 5.2f).coerceIn(0f, 1f)
+        for (b in bands.indices) {
+            bands[b] = (bands[b] * 2.6f).coerceIn(0f, 1f)
+        }
+        ChatStore.setAudioMetrics(boostedLevel, bands)
     }
 
     private fun extractField(json: String, field: String): String = try {

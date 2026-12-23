@@ -8,6 +8,7 @@ object Prefs {
     private const val KEY_API_URL = "api_url"
     private const val KEY_API_KEY = "api_key"
     private const val KEY_MODEL = "model_name"
+    private const val KEY_VOICE_REPLY = "voice_reply_enabled"
 
     const val DEFAULT_WAKE_WORD = "jarvis"
     const val DEFAULT_API_URL = "https://openrouter.ai/api/v1/chat/completions"
@@ -43,4 +44,10 @@ object Prefs {
 
     fun setModel(ctx: Context, model: String) =
         sp(ctx).edit().putString(KEY_MODEL, model.trim()).apply()
+
+    fun isVoiceReplyEnabled(ctx: Context): Boolean =
+        sp(ctx).getBoolean(KEY_VOICE_REPLY, true)
+
+    fun setVoiceReplyEnabled(ctx: Context, enabled: Boolean) =
+        sp(ctx).edit().putBoolean(KEY_VOICE_REPLY, enabled).apply()
 }

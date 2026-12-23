@@ -1,6 +1,9 @@
 package com.voicelauncher
 
+import android.app.SearchManager
 import android.content.Context
+import android.content.Intent
+import android.provider.MediaStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -16,11 +19,13 @@ object JarvisAgent {
 
     suspend fun handleUserRequest(context: Context, userText: String) = withContext(Dispatchers.IO) {
         ChatStore.add("user", userText)
+        ChatStore.setOrbState("thinking")
+        ChatStore.setOverlayCaption("\"$userText\"")
 
         val apiKey = Prefs.getApiKey(context)
         if (apiKey.isBlank()) {
             val quick = tryLocalQuickCommand(context, userText)
-            ChatStore.add("assistant", quick)
+            finishReply(context, quick)
             return@withContext
         }
 
@@ -40,22 +45,22 @@ object JarvisAgent {
                 messages = conversation,
                 tools = toolsArray
             ) ?: run {
-                ChatStore.add("assistant", "Couldn't reach the AI endpoint. Check URL / API key in Setup.")
+                finishReply(context, "Couldn't reach the AI endpoint. Check URL and API key in Setup.")
                 return@withContext
             }
 
             val choices = responseJson.optJSONArray("choices")
             val message = choices?.optJSONObject(0)?.optJSONObject("message") ?: run {
                 val err = responseJson.optJSONObject("error")?.optString("message") ?: responseJson.toString()
-                ChatStore.add("assistant", "API error: ${err.take(200)}")
+                finishReply(context, "API error: ${err.take(160)}")
                 return@withContext
             }
 
             conversation.put(message)
             val toolCalls = message.optJSONArray("tool_calls")
             if (toolCalls == null || toolCalls.length() == 0) {
-                val reply = message.optString("content", "Done.").trim()
-                ChatStore.add("assistant", reply.ifEmpty { "Done." })
+                val reply = message.optString("content", "Done.").trim().ifEmpty { "Done." }
+                finishReply(context, reply)
                 return@withContext
             }
 
@@ -68,6 +73,7 @@ object JarvisAgent {
                 val args = try { JSONObject(argsRaw) } catch (_: Throwable) { JSONObject() }
 
                 ChatStore.add("tool", "→ $name($argsRaw)")
+                ChatStore.setOverlayCaption("Running $name…")
                 val result = executeTool(context, name, args)
                 conversation.put(
                     JSONObject()
@@ -79,12 +85,32 @@ object JarvisAgent {
             }
         }
 
-        ChatStore.add("assistant", "Reached max tool steps for this request.")
+        finishReply(context, "Reached max tool steps for this request.")
+    }
+
+    private fun finishReply(context: Context, text: String) {
+        ChatStore.add("assistant", text)
+        ChatStore.setOverlayCaption(text)
+        JarvisSpeaker.speak(context, text)
     }
 
     private fun tryLocalQuickCommand(context: Context, text: String): String {
         val norm = RustBridge.nativeNormalize(text)
         val apps = AppMatcher.loadLaunchableApps(context)
+
+        // Quick music command offline
+        val playPrefixes = listOf("play ", "put on ", "put up ", "music ")
+        playPrefixes.firstOrNull { norm.startsWith(it) }?.let { prefix ->
+            val q = norm.removePrefix(prefix).trim()
+            if (q.isNotEmpty()) {
+                return if (startMusicSearch(context, q)) {
+                    "Playing $q."
+                } else {
+                    "Couldn't launch a music player for $q."
+                }
+            }
+        }
+
         val closePrefixes = listOf("close ", "stop ", "kill ", "force stop ")
         val openPrefixes = listOf("open ", "launch ", "start ", "run ")
 
@@ -93,9 +119,9 @@ object JarvisAgent {
             val match = AppMatcher.findBestMatch(target, apps)
                 ?: return "No app matched \"$target\"."
             return if (ShizukuHelper.forceStop(match.packageName)) {
-                "Closed ${match.label} (Shizuku)."
+                "Closed ${match.label}."
             } else {
-                "Couldn't close ${match.label} — enable Shizuku in Setup."
+                "Couldn't close ${match.label}. Enable Shizuku in Setup."
             }
         }
 
@@ -103,11 +129,25 @@ object JarvisAgent {
             norm.removePrefix(it).trim()
         } ?: norm
         val match = AppMatcher.findBestMatch(query, apps)
-            ?: return "No app matched \"$query\". Add an API key in Setup for full Jarvis AI tool calling."
+            ?: return "No app matched \"$query\". Add an API key in Setup for full Jarvis AI."
         return if (ShizukuHelper.launch(context, match.packageName)) {
-            "Opened ${match.label}."
+            "Opening ${match.label}."
         } else {
             "Failed to open ${match.label}."
+        }
+    }
+
+    private fun startMusicSearch(context: Context, query: String): Boolean {
+        return try {
+            val intent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                putExtra(SearchManager.QUERY, query)
+                putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        } catch (_: Throwable) {
+            false
         }
     }
 
@@ -121,6 +161,11 @@ object JarvisAgent {
                     val ok = ShizukuHelper.launch(context, match.packageName)
                     "{\"ok\":$ok,\"label\":\"${match.label}\",\"package\":\"${match.packageName}\"}"
                 }
+            }
+            "play_music" -> {
+                val q = args.optString("query")
+                val ok = startMusicSearch(context, q)
+                "{\"ok\":$ok,\"query\":\"$q\"}"
             }
             "close_app" -> {
                 val appName = args.optString("app_name")

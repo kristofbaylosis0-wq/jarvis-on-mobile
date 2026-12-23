@@ -32,6 +32,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var tvListenerStatus: TextView
     private lateinit var tvModelStatus: TextView
+    private lateinit var tvOverlayStatus: TextView
     private lateinit var tvShizukuStatus: TextView
     private lateinit var tvAccessStatus: TextView
     private lateinit var etWakeWord: EditText
@@ -39,6 +40,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etModel: EditText
     private lateinit var etApiKey: EditText
     private lateinit var btnToggleWake: Button
+    private lateinit var btnToggleVoiceReply: Button
     private lateinit var btnDownloadModel: Button
 
     private val permLauncher = registerForActivityResult(
@@ -52,6 +54,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        JarvisSpeaker.init(this)
 
         chatContainer = findViewById(R.id.chatContainer)
         setupContainer = findViewById(R.id.setupContainer)
@@ -61,6 +64,7 @@ class MainActivity : AppCompatActivity() {
 
         tvListenerStatus = findViewById(R.id.tvListenerStatus)
         tvModelStatus = findViewById(R.id.tvModelStatus)
+        tvOverlayStatus = findViewById(R.id.tvOverlayStatus)
         tvShizukuStatus = findViewById(R.id.tvShizukuStatus)
         tvAccessStatus = findViewById(R.id.tvAccessStatus)
         etWakeWord = findViewById(R.id.etWakeWord)
@@ -68,6 +72,7 @@ class MainActivity : AppCompatActivity() {
         etModel = findViewById(R.id.etModel)
         etApiKey = findViewById(R.id.etApiKey)
         btnToggleWake = findViewById(R.id.btnToggleWake)
+        btnToggleVoiceReply = findViewById(R.id.btnToggleVoiceReply)
         btnDownloadModel = findViewById(R.id.btnDownloadModel)
 
         findViewById<Button>(R.id.btnTabChat).setOnClickListener {
@@ -92,6 +97,36 @@ class MainActivity : AppCompatActivity() {
             if (ChatStore.isListening.value) {
                 ChatStore.setStatus("Listening silently for \"$saved\"")
             }
+        }
+
+        btnToggleVoiceReply.setOnClickListener {
+            val next = !Prefs.isVoiceReplyEnabled(this)
+            Prefs.setVoiceReplyEnabled(this, next)
+            refreshStatuses()
+        }
+
+        findViewById<Button>(R.id.btnOverlayPerm).setOnClickListener {
+            if (!Settings.canDrawOverlays(this)) {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+            } else {
+                Toast.makeText(this, "Overlay permission already enabled!", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        findViewById<Button>(R.id.btnPreviewOverlay).setOnClickListener {
+            if (!Settings.canDrawOverlays(this)) {
+                Toast.makeText(this, "Grant overlay permission first.", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            ChatStore.setOrbState("listening")
+            ChatStore.setOverlayCaption("Jarvis HUD online. Tap to dismiss.")
+            JarvisOverlayService.show(this)
+            JarvisSpeaker.speak(this, "Jarvis online and ready.")
         }
 
         findViewById<Button>(R.id.btnSaveAi).setOnClickListener {
@@ -220,6 +255,16 @@ class MainActivity : AppCompatActivity() {
         val modelOk = ModelManager.isModelReady(this)
         tvModelStatus.text = if (modelOk) "Offline voice model: Ready (zero chime)" else "Offline voice model: Not downloaded"
         btnDownloadModel.isEnabled = !modelOk
+
+        val overlayOk = Settings.canDrawOverlays(this)
+        tvOverlayStatus.text = if (overlayOk) "Blue Jarvis Overlay: Enabled" else "Blue Jarvis Overlay: Disabled (tap below)"
+
+        btnToggleVoiceReply.text = if (Prefs.isVoiceReplyEnabled(this)) {
+            "Jarvis Voice Reply (TTS): ON"
+        } else {
+            "Jarvis Voice Reply (TTS): OFF"
+        }
+
         tvShizukuStatus.text = "Shizuku: ${ShizukuHelper.statusText()}"
         tvAccessStatus.text = if (JarvisAccessibilityService.instance != null) {
             "Accessibility Service: Enabled"

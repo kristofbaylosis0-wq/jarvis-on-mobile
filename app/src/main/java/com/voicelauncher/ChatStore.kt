@@ -13,7 +13,7 @@ object ChatStore {
         listOf(
             ChatEntry(
                 "assistant",
-                "Hey! Configure your wake word & AI key in Setup, or just type a command here."
+                "Hey! Configure your voice word, overlay, and AI key in Setup—or type a command here."
             )
         )
     )
@@ -24,6 +24,20 @@ object ChatStore {
 
     private val _isListening = MutableStateFlow(false)
     val isListening: StateFlow<Boolean> = _isListening
+
+    // Live audio-reactive HUD signals
+    private val _audioLevel = MutableStateFlow(0f)
+    val audioLevel: StateFlow<Float> = _audioLevel
+
+    private val _audioBands = MutableStateFlow(FloatArray(8))
+    val audioBands: StateFlow<FloatArray> = _audioBands
+
+    // "idle", "listening", "thinking", "speaking"
+    private val _orbState = MutableStateFlow("idle")
+    val orbState: StateFlow<String> = _orbState
+
+    private val _overlayCaption = MutableStateFlow("Listening…")
+    val overlayCaption: StateFlow<String> = _overlayCaption
 
     fun add(role: String, text: String) {
         _messages.value = _messages.value + ChatEntry(role, text)
@@ -39,5 +53,18 @@ object ChatStore {
 
     fun setListening(active: Boolean) {
         _isListening.value = active
+    }
+
+    fun setAudioMetrics(level: Float, bands: FloatArray) {
+        _audioLevel.value = level.coerceIn(0f, 1f)
+        _audioBands.value = bands
+    }
+
+    fun setOrbState(state: String) {
+        _orbState.value = state
+    }
+
+    fun setOverlayCaption(text: String) {
+        _overlayCaption.value = text
     }
 }

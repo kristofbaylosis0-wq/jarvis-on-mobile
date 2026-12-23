@@ -147,6 +147,20 @@ fn build_tools_schema() -> Value {
         {
             "type": "function",
             "function": {
+                "name": "play_music",
+                "description": "Start playing music by song, artist, playlist, or genre using Android's media search intent.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": { "type": "string", "description": "Song, artist, or genre to play" }
+                    },
+                    "required": ["query"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
                 "name": "close_app",
                 "description": "Force-stop an app by name using Shizuku.",
                 "parameters": {
@@ -162,7 +176,7 @@ fn build_tools_schema() -> Value {
             "type": "function",
             "function": {
                 "name": "read_screen",
-                "description": "Read the current Android screen via Accessibility Service. Returns visible UI nodes with integer ids, text, content description, clickable and editable flags.",
+                "description": "Read the current Android screen via Accessibility Service when direct tools aren't enough. Returns visible UI nodes with integer ids, text, desc, clickable and editable flags.",
                 "parameters": { "type": "object", "properties": {} }
             }
         },
@@ -170,7 +184,7 @@ fn build_tools_schema() -> Value {
             "type": "function",
             "function": {
                 "name": "click_element",
-                "description": "Click a UI element by its integer id returned from the latest read_screen call.",
+                "description": "Click a UI element by its integer id returned from read_screen.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -229,7 +243,7 @@ fn build_tools_schema() -> Value {
             "type": "function",
             "function": {
                 "name": "shizuku_shell",
-                "description": "Run a shell command through Shizuku (for advanced Android actions).",
+                "description": "Run a shell command through Shizuku for advanced Android control.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -326,9 +340,9 @@ pub extern "system" fn Java_com_voicelauncher_RustBridge_nativeBuildSystemPrompt
     let prompt = format!(
         "You are Jarvis, a concise, capable Android assistant running on the user's phone. \
 Your active wake word is \"{}\". \
-You can open and close apps, inspect the screen via read_screen, click elements by id, type text, scroll, press back, go home, and run Shizuku shell commands. \
-When asked to interact with an app, call open_app first, then call read_screen before clicking or typing so you always use real node ids. \
-Be brief and direct in your replies.",
+Always prefer direct tools first: open_app, play_music, close_app, shizuku_shell. \
+If a direct tool cannot finish the task, use read_screen to inspect the screen via Accessibility and then click_element, type_text, scroll_screen, press_back, or go_home step by step. \
+Keep replies short and natural because they may be spoken aloud.",
         wake
     );
     string_to_jstring(&env, prompt)

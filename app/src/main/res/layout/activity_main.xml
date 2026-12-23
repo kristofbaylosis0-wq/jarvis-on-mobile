@@ -18,7 +18,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="Jarvis"
-            android:textColor="#F8FAFC"
+            android:textColor="#38BDF8"
             android:textSize="22sp"
             android:textStyle="bold" />
 
@@ -75,7 +75,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:hint="Ask Jarvis to open, find, or tap…"
+                android:hint="Ask Jarvis to open, play, find, or tap…"
                 android:inputType="text"
                 android:textColor="#F8FAFC"
                 android:textColorHint="#64748B" />
@@ -143,6 +143,36 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="Save Voice Word (Applies Live)"
+                android:textAllCaps="false" />
+
+            <TextView
+                android:id="@+id/tvOverlayStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="18dp"
+                android:text="Blue Jarvis Overlay: Checking…"
+                android:textColor="#E2E8F0" />
+
+            <Button
+                android:id="@+id/btnOverlayPerm"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Allow Display Over Other Apps"
+                android:textAllCaps="false" />
+
+            <Button
+                android:id="@+id/btnPreviewOverlay"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Preview Blue Jarvis Orb &amp; Voice"
+                android:textAllCaps="false" />
+
+            <Button
+                android:id="@+id/btnToggleVoiceReply"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Jarvis Voice Reply (TTS): ON"
                 android:textAllCaps="false" />
 
             <TextView
