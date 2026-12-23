@@ -2,13 +2,13 @@ package com.voicelauncher
 
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.Shader
-import android.graphics.ColorFilter
 import android.graphics.drawable.Drawable
 
 /**
@@ -71,7 +71,6 @@ class HudPanelDrawable(
         canvas.drawPath(path, fillPaint)
         canvas.drawPath(path, borderPaint)
 
-        // Glowing corner brackets
         val arm = c * 1.35f
         val bracket = Path().apply {
             moveTo(left, top + arm)
@@ -122,11 +121,11 @@ class HudPanelDrawable(
 
 /**
  * Chamfered primary (cyan gradient) or secondary (dark-steel) Stark-HUD button.
- * Parameter order matches MainActivity callers: (primary, cornerCutPx, activeDanger).
+ * Parameter order: (cornerCutPx, primary, activeDanger) to match MainActivity callers.
  */
 class HudButtonDrawable(
-    private val primary: Boolean = false,
     private val cornerCutPx: Float = 16f,
+    private val primary: Boolean = false,
     private val activeDanger: Boolean = false
 ) : Drawable() {
 

@@ -73,6 +73,14 @@ class JarvisEdgeGlowView @JvmOverloads constructor(
         pitchFactor = pitch.coerceIn(0f, 1f)
     }
 
+    fun updateAudio(samples: FloatArray, pitch: Float = 0.5f) {
+        if (samples.isEmpty()) return
+        var sum = 0f
+        for (v in samples) sum += kotlin.math.abs(v)
+        targetLevel = (sum / samples.size).coerceIn(0f, 1f)
+        pitchFactor = pitch.coerceIn(0f, 1f)
+    }
+
     fun setState(state: String) {
         val s = state.lowercase()
         isThinking = s.contains("think") || s.contains("process")

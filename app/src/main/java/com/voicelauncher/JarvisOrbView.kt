@@ -34,6 +34,7 @@ class JarvisOrbView @JvmOverloads constructor(
     private var targetLevel = 0.22f
     private var smoothLevel = 0.22f
     private var pitchFactor = 0.5f
+    private var externalBars: FloatArray? = null
     private var isThinking = false
     private var isSpeaking = false
     private var isAnimating = false
@@ -67,6 +68,15 @@ class JarvisOrbView @JvmOverloads constructor(
 
     fun updateAudio(level: Float, pitch: Float = 0.5f) {
         targetLevel = level.coerceIn(0f, 1f)
+        pitchFactor = pitch.coerceIn(0f, 1f)
+    }
+
+    fun updateAudio(samples: FloatArray, pitch: Float = 0.5f) {
+        if (samples.isEmpty()) return
+        externalBars = samples
+        var sum = 0f
+        for (v in samples) sum += kotlin.math.abs(v)
+        targetLevel = (sum / samples.size).coerceIn(0f, 1f)
         pitchFactor = pitch.coerceIn(0f, 1f)
     }
 
@@ -196,11 +206,16 @@ class JarvisOrbView @JvmOverloads constructor(
 
         val waveBaseR = baseR * 0.56f
         val barCount = 56
+        val bars = externalBars
         wavePaint.strokeWidth = (baseR * 0.015f).coerceAtLeast(1.6f)
         for (i in 0 until barCount) {
             val angleDeg = (360f / barCount) * i
             val rad = Math.toRadians((angleDeg + t * 14f).toDouble())
-            val wave = (0.35f + 0.65f * kotlin.math.abs(sin(t * (5.2f + pitchFactor * 2f) + i * 0.45f)))
+            val wave = if (bars != null && bars.isNotEmpty()) {
+                (0.25f + 0.75f * kotlin.math.abs(bars[i % bars.size]).coerceIn(0f, 1f))
+            } else {
+                (0.35f + 0.65f * kotlin.math.abs(sin(t * (5.2f + pitchFactor * 2f) + i * 0.45f)))
+            }
             val hBar = (baseR * 0.04f) + wave * amp * baseR * 0.14f
             wavePaint.color = if (i % 7 == 0) lightCyan else cyan
             val x1 = cx + cos(rad).toFloat() * (waveBaseR - hBar * 0.42f)
@@ -254,11 +269,16 @@ class JarvisOrbView @JvmOverloads constructor(
     ) {
         val bars = 14
         val step = length / bars
+        val ext = externalBars
         wavePaint.color = color
         wavePaint.strokeWidth = 2.6f
         for (i in 0 until bars) {
             val env = sin((i.toFloat() / (bars - 1)) * Math.PI).toFloat()
-            val mod = 0.25f + 0.75f * kotlin.math.abs(sin(t * 6.5f + i * 0.62f))
+            val mod = if (ext != null && ext.isNotEmpty()) {
+                0.25f + 0.75f * kotlin.math.abs(ext[i % ext.size]).coerceIn(0f, 1f)
+            } else {
+                0.25f + 0.75f * kotlin.math.abs(sin(t * 6.5f + i * 0.62f))
+            }
             val halfH = 3f + env * mod * amp * 42f
             val x = startX + dir * (i * step)
             canvas.drawLine(x, cy - halfH, x, cy + halfH, wavePaint)
