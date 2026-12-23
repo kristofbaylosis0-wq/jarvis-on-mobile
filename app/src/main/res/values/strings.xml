@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Jarvis</string>
+    <string name="accessibility_desc">Lets Jarvis read visible screen controls and tap or type when you ask by voice or chat.</string>
+</resources>
