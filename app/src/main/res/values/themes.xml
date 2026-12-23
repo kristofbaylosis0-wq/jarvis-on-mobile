@@ -1,6 +1,13 @@
 <resources>
     <style name="Theme.VoiceLauncher" parent="Theme.Material3.Dark.NoActionBar">
-        <item name="android:statusBarColor">#0B0E14</item>
-        <item name="android:navigationBarColor">#0B0E14</item>
+        <item name="colorPrimary">#00B8FF</item>
+        <item name="colorOnPrimary">#031321</item>
+        <item name="colorSecondary">#38BDF8</item>
+        <item name="colorOnSecondary">#031321</item>
+        <item name="colorSurface">#0D1526</item>
+        <item name="colorOnSurface">#F1F7FF</item>
+        <item name="android:windowBackground">#060A12</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 </resources>

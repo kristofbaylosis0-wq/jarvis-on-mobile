@@ -1,100 +1,177 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/rootLayout"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#0B0E14"
+    android:background="#060A12"
     android:orientation="vertical">
 
+    <!-- Top Header -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#111622"
+        android:background="#0A1120"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:padding="12dp">
+        android:paddingStart="16dp"
+        android:paddingTop="12dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="12dp">
 
-        <TextView
+        <com.voicelauncher.JarvisOrbView
+            android:id="@+id/headerOrb"
+            android:layout_width="38dp"
+            android:layout_height="38dp" />
+
+        <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
             android:layout_weight="1"
-            android:text="Jarvis"
-            android:textColor="#38BDF8"
-            android:textSize="22sp"
-            android:textStyle="bold" />
+            android:orientation="vertical">
 
-        <Button
-            android:id="@+id/btnTabChat"
-            android:layout_width="wrap_content"
-            android:layout_height="40dp"
-            android:layout_marginEnd="6dp"
-            android:text="Chat"
-            android:textAllCaps="false" />
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:letterSpacing="0.06"
+                android:text="JARVIS"
+                android:textColor="#E8F6FF"
+                android:textSize="18sp"
+                android:textStyle="bold" />
 
-        <Button
-            android:id="@+id/btnTabSetup"
+            <TextView
+                android:id="@+id/tvHeaderSubtitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Idle • Tap Setup to arm"
+                android:textColor="#5EA8D6"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <!-- Segmented Tabs -->
+        <LinearLayout
             android:layout_width="wrap_content"
-            android:layout_height="40dp"
-            android:text="Setup"
-            android:textAllCaps="false" />
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_card"
+            android:orientation="horizontal"
+            android:padding="4dp">
+
+            <TextView
+                android:id="@+id/btnTabChat"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_tab_active"
+                android:paddingStart="16dp"
+                android:paddingTop="7dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="7dp"
+                android:text="Chat"
+                android:textColor="#041320"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnTabSetup"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:paddingStart="16dp"
+                android:paddingTop="7dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="7dp"
+                android:text="Setup"
+                android:textColor="#9BC4E2"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
     </LinearLayout>
 
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#152842" />
+
+    <!-- Chat Tab -->
     <LinearLayout
         android:id="@+id/chatContainer"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
         android:orientation="vertical"
-        android:padding="14dp">
+        android:paddingStart="14dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="14dp"
+        android:paddingBottom="12dp">
 
         <ScrollView
             android:id="@+id/chatScroll"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
-            android:background="#141926"
-            android:padding="12dp">
+            android:clipToPadding="false"
+            android:paddingBottom="10dp">
 
-            <TextView
-                android:id="@+id/tvChatLog"
+            <LinearLayout
+                android:id="@+id/chatMessagesList"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:lineSpacingExtra="4dp"
-                android:textColor="#E2E8F0"
-                android:textSize="14sp" />
+                android:orientation="vertical" />
         </ScrollView>
 
+        <!-- Bottom Composer Bar -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_input"
             android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:orientation="horizontal"
+            android:paddingStart="14dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="6dp"
+            android:paddingBottom="6dp">
 
             <EditText
                 android:id="@+id/etChatInput"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:hint="Ask Jarvis to open, play, find, or tap…"
+                android:background="@android:color/transparent"
+                android:hint="Ask Jarvis to open, play, or tap…"
+                android:imeOptions="actionSend"
                 android:inputType="text"
-                android:textColor="#F8FAFC"
-                android:textColorHint="#64748B" />
+                android:maxLines="3"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp"
+                android:textColor="#F1F7FF"
+                android:textColorHint="#5A7A99"
+                android:textSize="14sp" />
 
-            <Button
+            <TextView
                 android:id="@+id/btnSendChat"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
+                android:background="@drawable/bg_tab_active"
+                android:paddingStart="18dp"
+                android:paddingTop="10dp"
+                android:paddingEnd="18dp"
+                android:paddingBottom="10dp"
                 android:text="Send"
-                android:textAllCaps="false" />
+                android:textColor="#031321"
+                android:textSize="14sp"
+                android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
 
+    <!-- Setup Tab -->
     <ScrollView
         android:id="@+id/setupContainer"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
+        android:clipToPadding="false"
         android:visibility="gone">
 
         <LinearLayout
@@ -103,179 +180,308 @@
             android:orientation="vertical"
             android:padding="16dp">
 
-            <TextView
-                android:id="@+id/tvListenerStatus"
+            <!-- Card: Wake Listener -->
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Wake listener: Stopped"
-                android:textColor="#38BDF8"
-                android:textSize="15sp"
-                android:textStyle="bold" />
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="16dp">
 
-            <Button
-                android:id="@+id/btnToggleWake"
-                android:layout_width="match_parent"
-                android:layout_height="52dp"
-                android:layout_marginTop="8dp"
-                android:text="Start Silent Listener"
-                android:textAllCaps="false" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:letterSpacing="0.08"
+                    android:text="SILENT WAKE LISTENER"
+                    android:textColor="#58C4FF"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
 
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="18dp"
-                android:text="Custom Voice / Wake Word"
-                android:textColor="#F8FAFC"
-                android:textSize="15sp"
-                android:textStyle="bold" />
+                <TextView
+                    android:id="@+id/tvListenerStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="Stopped"
+                    android:textColor="#F1F7FF"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
 
-            <EditText
-                android:id="@+id/etWakeWord"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:hint="e.g. jarvis, friday, nova"
-                android:inputType="text"
-                android:textColor="#F8FAFC"
-                android:textColorHint="#64748B" />
+                <Button
+                    android:id="@+id/btnToggleWake"
+                    style="@style/Widget.Material3.Button"
+                    android:layout_width="match_parent"
+                    android:layout_height="50dp"
+                    android:layout_marginTop="12dp"
+                    android:backgroundTint="#00B8FF"
+                    android:text="Start Silent Listener"
+                    android:textAllCaps="false"
+                    android:textColor="#031321"
+                    android:textStyle="bold" />
 
-            <Button
-                android:id="@+id/btnSaveWakeWord"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Save Voice Word (Applies Live)"
-                android:textAllCaps="false" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:text="Custom Voice Word"
+                    android:textColor="#A7C8E2"
+                    android:textSize="12sp" />
 
-            <TextView
-                android:id="@+id/tvOverlayStatus"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="18dp"
-                android:text="Blue Jarvis Overlay: Checking…"
-                android:textColor="#E2E8F0" />
+                <EditText
+                    android:id="@+id/etWakeWord"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:background="@drawable/bg_input"
+                    android:hint="e.g. jarvis, friday, nova"
+                    android:inputType="text"
+                    android:padding="12dp"
+                    android:textColor="#F1F7FF"
+                    android:textColorHint="#557390"
+                    android:textSize="14sp" />
 
-            <Button
-                android:id="@+id/btnOverlayPerm"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Allow Display Over Other Apps"
-                android:textAllCaps="false" />
+                <Button
+                    android:id="@+id/btnSaveWakeWord"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="8dp"
+                    android:backgroundTint="#132947"
+                    android:text="Save Voice Word (Applies Live)"
+                    android:textAllCaps="false"
+                    android:textColor="#80DCFF" />
+            </LinearLayout>
 
-            <Button
-                android:id="@+id/btnPreviewOverlay"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Preview Blue Jarvis Orb &amp; Voice"
-                android:textAllCaps="false" />
-
-            <Button
-                android:id="@+id/btnToggleVoiceReply"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:text="Jarvis Voice Reply (TTS): ON"
-                android:textAllCaps="false" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="18dp"
-                android:text="AI Backend (OpenAI-compatible)"
-                android:textColor="#F8FAFC"
-                android:textSize="15sp"
-                android:textStyle="bold" />
-
-            <EditText
-                android:id="@+id/etApiUrl"
+            <!-- Card: HUD Overlay & Voice -->
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:hint="Endpoint URL"
-                android:textColor="#F8FAFC"
-                android:textColorHint="#64748B" />
+                android:layout_marginTop="14dp"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="16dp">
 
-            <EditText
-                android:id="@+id/etModel"
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:letterSpacing="0.08"
+                    android:text="HUD OVERLAY &amp; VOICE"
+                    android:textColor="#58C4FF"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvOverlayStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="Blue Jarvis Overlay: Checking…"
+                    android:textColor="#D8ECFA"
+                    android:textSize="14sp" />
+
+                <Button
+                    android:id="@+id/btnOverlayPerm"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="10dp"
+                    android:backgroundTint="#132947"
+                    android:text="Allow Display Over Other Apps"
+                    android:textAllCaps="false"
+                    android:textColor="#D8ECFA" />
+
+                <Button
+                    android:id="@+id/btnPreviewOverlay"
+                    style="@style/Widget.Material3.Button"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="8dp"
+                    android:backgroundTint="#0077B6"
+                    android:text="Preview Blue Jarvis Orb &amp; Voice"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF" />
+
+                <Button
+                    android:id="@+id/btnToggleVoiceReply"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="8dp"
+                    android:backgroundTint="#132947"
+                    android:text="Jarvis Voice Reply (TTS): ON"
+                    android:textAllCaps="false"
+                    android:textColor="#80DCFF" />
+            </LinearLayout>
+
+            <!-- Card: AI Backend -->
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:hint="Model name"
-                android:textColor="#F8FAFC"
-                android:textColorHint="#64748B" />
+                android:layout_marginTop="14dp"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="16dp">
 
-            <EditText
-                android:id="@+id/etApiKey"
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:letterSpacing="0.08"
+                    android:text="AI BRAIN (OPENAI-COMPATIBLE)"
+                    android:textColor="#58C4FF"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <EditText
+                    android:id="@+id/etApiUrl"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/bg_input"
+                    android:hint="Endpoint URL"
+                    android:inputType="textUri"
+                    android:padding="12dp"
+                    android:textColor="#F1F7FF"
+                    android:textColorHint="#557390"
+                    android:textSize="13sp" />
+
+                <EditText
+                    android:id="@+id/etModel"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_input"
+                    android:hint="Model name"
+                    android:inputType="text"
+                    android:padding="12dp"
+                    android:textColor="#F1F7FF"
+                    android:textColorHint="#557390"
+                    android:textSize="13sp" />
+
+                <EditText
+                    android:id="@+id/etApiKey"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_input"
+                    android:hint="API Key (optional for local Ollama)"
+                    android:inputType="textPassword"
+                    android:padding="12dp"
+                    android:textColor="#F1F7FF"
+                    android:textColorHint="#557390"
+                    android:textSize="13sp" />
+
+                <Button
+                    android:id="@+id/btnSaveAi"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="10dp"
+                    android:backgroundTint="#132947"
+                    android:text="Save AI Settings"
+                    android:textAllCaps="false"
+                    android:textColor="#80DCFF" />
+            </LinearLayout>
+
+            <!-- Card: System Setup -->
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:hint="API Key (optional for local Ollama)"
-                android:inputType="textPassword"
-                android:textColor="#F8FAFC"
-                android:textColorHint="#64748B" />
+                android:layout_marginTop="14dp"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="16dp">
 
-            <Button
-                android:id="@+id/btnSaveAi"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Save AI Settings"
-                android:textAllCaps="false" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:letterSpacing="0.08"
+                    android:text="SYSTEM &amp; PERMISSIONS"
+                    android:textColor="#58C4FF"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
 
-            <TextView
-                android:id="@+id/tvModelStatus"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="18dp"
-                android:text="Offline voice model: Checking…"
-                android:textColor="#E2E8F0" />
+                <TextView
+                    android:id="@+id/tvModelStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Offline voice model: Checking…"
+                    android:textColor="#D8ECFA"
+                    android:textSize="13sp" />
 
-            <Button
-                android:id="@+id/btnDownloadModel"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Download Offline Model (~40 MB)"
-                android:textAllCaps="false" />
+                <Button
+                    android:id="@+id/btnDownloadModel"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="6dp"
+                    android:backgroundTint="#132947"
+                    android:text="Download Offline Model (~40 MB)"
+                    android:textAllCaps="false"
+                    android:textColor="#D8ECFA" />
 
-            <TextView
-                android:id="@+id/tvAccessStatus"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:text="Accessibility Service: Checking…"
-                android:textColor="#E2E8F0" />
+                <TextView
+                    android:id="@+id/tvAccessStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="Accessibility Service: Checking…"
+                    android:textColor="#D8ECFA"
+                    android:textSize="13sp" />
 
-            <Button
-                android:id="@+id/btnAccessibility"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Open Accessibility Settings"
-                android:textAllCaps="false" />
+                <Button
+                    android:id="@+id/btnAccessibility"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="6dp"
+                    android:backgroundTint="#132947"
+                    android:text="Open Accessibility Settings"
+                    android:textAllCaps="false"
+                    android:textColor="#D8ECFA" />
 
-            <TextView
-                android:id="@+id/tvShizukuStatus"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:text="Shizuku: Checking…"
-                android:textColor="#E2E8F0" />
+                <TextView
+                    android:id="@+id/tvShizukuStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="Shizuku: Checking…"
+                    android:textColor="#D8ECFA"
+                    android:textSize="13sp" />
 
-            <Button
-                android:id="@+id/btnShizuku"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Grant Shizuku"
-                android:textAllCaps="false" />
+                <Button
+                    android:id="@+id/btnShizuku"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="6dp"
+                    android:backgroundTint="#132947"
+                    android:text="Grant Shizuku"
+                    android:textAllCaps="false"
+                    android:textColor="#D8ECFA" />
 
-            <Button
-                android:id="@+id/btnMicPerms"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:text="Grant Mic &amp; Notification Permissions"
-                android:textAllCaps="false" />
+                <Button
+                    android:id="@+id/btnMicPerms"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="10dp"
+                    android:backgroundTint="#132947"
+                    android:text="Grant Mic &amp; Notification Permissions"
+                    android:textAllCaps="false"
+                    android:textColor="#D8ECFA" />
 
-            <Button
-                android:id="@+id/btnBattery"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:text="Disable Battery Optimization"
-                android:textAllCaps="false" />
+                <Button
+                    android:id="@+id/btnBattery"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="8dp"
+                    android:backgroundTint="#132947"
+                    android:text="Disable Battery Optimization"
+                    android:textAllCaps="false"
+                    android:textColor="#D8ECFA" />
+            </LinearLayout>
         </LinearLayout>
     </ScrollView>
 </LinearLayout>
