@@ -73,6 +73,15 @@ class JarvisEdgeGlowView @JvmOverloads constructor(
         pitchFactor = pitch.coerceIn(0f, 1f)
     }
 
+    fun updateAudio(level: Float, samples: FloatArray) {
+        targetLevel = level.coerceIn(0f, 1f)
+        if (samples.isNotEmpty()) {
+            var sum = 0f
+            for (v in samples) sum += kotlin.math.abs(v)
+            pitchFactor = (sum / samples.size).coerceIn(0f, 1f)
+        }
+    }
+
     fun updateAudio(samples: FloatArray, pitch: Float = 0.5f) {
         if (samples.isEmpty()) return
         var sum = 0f
