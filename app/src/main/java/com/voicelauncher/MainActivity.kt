@@ -15,8 +15,9 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
-import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -36,6 +37,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var rootLayout: View
     private lateinit var headerOrb: JarvisOrbView
+    private lateinit var heroOrb: JarvisOrbView
     private lateinit var tvHeaderSubtitle: TextView
     private lateinit var btnTabChat: TextView
     private lateinit var btnTabSetup: TextView
@@ -55,9 +57,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etApiUrl: EditText
     private lateinit var etModel: EditText
     private lateinit var etApiKey: EditText
-    private lateinit var btnToggleWake: Button
-    private lateinit var btnToggleVoiceReply: Button
-    private lateinit var btnDownloadModel: Button
+    private lateinit var btnToggleWake: TextView
+    private lateinit var btnToggleVoiceReply: TextView
+    private lateinit var btnDownloadModel: TextView
 
     private val permLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -69,7 +71,6 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Proper edge-to-edge dark status/nav bar handling for Android 15/16
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
@@ -88,6 +89,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         headerOrb = findViewById(R.id.headerOrb)
+        heroOrb = findViewById(R.id.heroOrb)
+        heroOrb.fullHudMode = true
         tvHeaderSubtitle = findViewById(R.id.tvHeaderSubtitle)
         btnTabChat = findViewById(R.id.btnTabChat)
         btnTabSetup = findViewById(R.id.btnTabSetup)
@@ -111,6 +114,8 @@ class MainActivity : AppCompatActivity() {
         btnToggleVoiceReply = findViewById(R.id.btnToggleVoiceReply)
         btnDownloadModel = findViewById(R.id.btnDownloadModel)
 
+        applyHudStyling()
+
         btnTabChat.setOnClickListener { selectTab(chat = true) }
         btnTabSetup.setOnClickListener {
             selectTab(chat = false)
@@ -122,7 +127,7 @@ class MainActivity : AppCompatActivity() {
         etModel.setText(Prefs.getModel(this))
         etApiKey.setText(Prefs.getApiKey(this))
 
-        findViewById<Button>(R.id.btnSaveWakeWord).setOnClickListener {
+        findViewById<TextView>(R.id.btnSaveWakeWord).setOnClickListener {
             val saved = Prefs.setWakeWord(this, etWakeWord.text.toString())
             etWakeWord.setText(saved)
             Toast.makeText(this, "Voice word set to \"$saved\" (live!)", Toast.LENGTH_SHORT).show()
@@ -136,31 +141,28 @@ class MainActivity : AppCompatActivity() {
             refreshStatuses()
         }
 
-        findViewById<Button>(R.id.btnOverlayPerm).setOnClickListener {
+        findViewById<TextView>(R.id.btnOverlayPerm).setOnClickListener {
             if (!Settings.canDrawOverlays(this)) {
                 startActivity(
-                    Intent(
-                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:$packageName")
-                    )
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
                 )
             } else {
                 Toast.makeText(this, "Overlay permission already enabled!", Toast.LENGTH_SHORT).show()
             }
         }
 
-        findViewById<Button>(R.id.btnPreviewOverlay).setOnClickListener {
+        findViewById<TextView>(R.id.btnPreviewOverlay).setOnClickListener {
             if (!Settings.canDrawOverlays(this)) {
                 Toast.makeText(this, "Grant overlay permission first.", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
             ChatStore.setOrbState("listening")
-            ChatStore.setOverlayCaption("Jarvis HUD online. Tap to dismiss.")
+            ChatStore.setOverlayCaption("Jarvis HUD online. Tap orb to dismiss.")
             JarvisOverlayService.show(this)
             JarvisSpeaker.speak(this, "Jarvis online and ready.")
         }
 
-        findViewById<Button>(R.id.btnSaveAi).setOnClickListener {
+        findViewById<TextView>(R.id.btnSaveAi).setOnClickListener {
             Prefs.setApiUrl(this, etApiUrl.text.toString())
             Prefs.setModel(this, etModel.text.toString())
             Prefs.setApiKey(this, etApiKey.text.toString())
@@ -174,7 +176,7 @@ class MainActivity : AppCompatActivity() {
                 lifecycleScope.launch { JarvisAgent.handleUserRequest(this@MainActivity, msg) }
             }
         }
-        findViewById<TextView>(R.id.btnSendChat).setOnClickListener { sendAction() }
+        findViewById<ImageButton>(R.id.btnSendChat).setOnClickListener { sendAction() }
         etChatInput.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEND) {
                 sendAction()
@@ -182,7 +184,33 @@ class MainActivity : AppCompatActivity() {
             } else false
         }
 
-        findViewById<Button>(R.id.btnMicPerms).setOnClickListener {
+        val toggleListenerAction = {
+            if (ChatStore.isListening.value) {
+                stopService(Intent(this, VoiceWakeService::class.java).apply {
+                    action = VoiceWakeService.ACTION_STOP
+                })
+            } else {
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                    != PackageManager.PERMISSION_GRANTED
+                ) {
+                    permLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+                } else if (!ModelManager.isModelReady(this)) {
+                    Toast.makeText(this, "Download offline model in Setup first.", Toast.LENGTH_SHORT).show()
+                    selectTab(chat = false)
+                } else {
+                    ContextCompat.startForegroundService(
+                        this,
+                        Intent(this, VoiceWakeService::class.java).apply {
+                            action = VoiceWakeService.ACTION_START
+                        }
+                    )
+                }
+            }
+        }
+        btnToggleWake.setOnClickListener { toggleListenerAction() }
+        findViewById<ImageView>(R.id.btnMicQuick).setOnClickListener { toggleListenerAction() }
+
+        findViewById<TextView>(R.id.btnMicPerms).setOnClickListener {
             val perms = mutableListOf(Manifest.permission.RECORD_AUDIO)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 perms.add(Manifest.permission.POST_NOTIFICATIONS)
@@ -190,11 +218,11 @@ class MainActivity : AppCompatActivity() {
             permLauncher.launch(perms.toTypedArray())
         }
 
-        findViewById<Button>(R.id.btnAccessibility).setOnClickListener {
+        findViewById<TextView>(R.id.btnAccessibility).setOnClickListener {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
 
-        findViewById<Button>(R.id.btnShizuku).setOnClickListener {
+        findViewById<TextView>(R.id.btnShizuku).setOnClickListener {
             if (!ShizukuHelper.isBinderAlive()) {
                 Toast.makeText(this, "Start Shizuku app first.", Toast.LENGTH_SHORT).show()
             } else {
@@ -202,7 +230,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        findViewById<Button>(R.id.btnBattery).setOnClickListener {
+        findViewById<TextView>(R.id.btnBattery).setOnClickListener {
             val pm = getSystemService(PowerManager::class.java)
             if (!pm.isIgnoringBatteryOptimizations(packageName)) {
                 startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
@@ -215,43 +243,50 @@ class MainActivity : AppCompatActivity() {
 
         btnDownloadModel.setOnClickListener {
             btnDownloadModel.isEnabled = false
+            btnDownloadModel.alpha = 0.55f
             lifecycleScope.launch {
                 val res = ModelManager.downloadAndExtract(this@MainActivity) { msg ->
-                    runOnUiThread { tvModelStatus.text = "Offline voice model: $msg" }
+                    runOnUiThread { tvModelStatus.text = "● Offline voice model: $msg" }
                 }
                 if (res.isFailure) {
-                    tvModelStatus.text = "Download failed: ${res.exceptionOrNull()?.message}"
+                    tvModelStatus.text = "○ Download failed: ${res.exceptionOrNull()?.message}"
                     btnDownloadModel.isEnabled = true
+                    btnDownloadModel.alpha = 1f
                 } else refreshStatuses()
-            }
-        }
-
-        btnToggleWake.setOnClickListener {
-            if (ChatStore.isListening.value) {
-                stopService(Intent(this, VoiceWakeService::class.java).apply {
-                    action = VoiceWakeService.ACTION_STOP
-                })
-            } else {
-                if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-                    != PackageManager.PERMISSION_GRANTED
-                ) {
-                    permLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
-                    return@setOnClickListener
-                }
-                if (!ModelManager.isModelReady(this)) {
-                    Toast.makeText(this, "Download offline model first.", Toast.LENGTH_SHORT).show()
-                    return@setOnClickListener
-                }
-                ContextCompat.startForegroundService(
-                    this,
-                    Intent(this, VoiceWakeService::class.java).apply { action = VoiceWakeService.ACTION_START }
-                )
             }
         }
 
         Shizuku.addRequestPermissionResultListener(shizukuPermListener)
         observeFlows()
         refreshStatuses()
+    }
+
+    private fun applyHudStyling() {
+        val d = resources.displayMetrics.density
+        val cards = listOf(R.id.cardListener, R.id.cardOverlay, R.id.cardAi, R.id.cardSystem)
+        for (id in cards) {
+            findViewById<View>(id).background = HudPanelDrawable(d)
+        }
+
+        val primaryBtns = listOf(R.id.btnToggleWake, R.id.btnPreviewOverlay)
+        for (id in primaryBtns) {
+            findViewById<View>(id).background = HudButtonDrawable(d, primary = true)
+        }
+
+        val secondaryBtns = listOf(
+            R.id.btnSaveWakeWord,
+            R.id.btnOverlayPerm,
+            R.id.btnToggleVoiceReply,
+            R.id.btnSaveAi,
+            R.id.btnDownloadModel,
+            R.id.btnAccessibility,
+            R.id.btnShizuku,
+            R.id.btnMicPerms,
+            R.id.btnBattery
+        )
+        for (id in secondaryBtns) {
+            findViewById<View>(id).background = HudButtonDrawable(d, primary = false)
+        }
     }
 
     override fun onResume() {
@@ -269,10 +304,10 @@ class MainActivity : AppCompatActivity() {
         setupContainer.visibility = if (chat) View.GONE else View.VISIBLE
 
         btnTabChat.setBackgroundResource(if (chat) R.drawable.bg_tab_active else android.R.color.transparent)
-        btnTabChat.setTextColor(if (chat) Color.parseColor("#041320") else Color.parseColor("#9BC4E2"))
+        btnTabChat.setTextColor(if (chat) Color.WHITE else Color.parseColor("#9BC4E2"))
 
         btnTabSetup.setBackgroundResource(if (!chat) R.drawable.bg_tab_active else android.R.color.transparent)
-        btnTabSetup.setTextColor(if (!chat) Color.parseColor("#041320") else Color.parseColor("#9BC4E2"))
+        btnTabSetup.setTextColor(if (!chat) Color.WHITE else Color.parseColor("#9BC4E2"))
     }
 
     private fun dp(value: Int): Int = TypedValue.applyDimension(
@@ -288,25 +323,22 @@ class MainActivity : AppCompatActivity() {
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply { topMargin = dp(8) }
-                gravity = when (entry.role) {
-                    "user" -> Gravity.END
-                    "tool" -> Gravity.START
-                    else -> Gravity.START
-                }
+                gravity = if (entry.role == "user") Gravity.END else Gravity.START
             }
 
             val bubble = TextView(this).apply {
                 text = entry.text
-                maxWidth = (resources.displayMetrics.widthPixels * 0.78f).toInt()
+                maxWidth = (resources.displayMetrics.widthPixels * 0.80f).toInt()
                 when (entry.role) {
                     "user" -> {
-                        setTextColor(Color.parseColor("#031321"))
+                        setTextColor(Color.parseColor("#F0F8FF"))
                         textSize = 14f
-                        setPadding(dp(14), dp(10), dp(14), dp(10))
+                        setPadding(dp(15), dp(11), dp(15), dp(11))
                         background = GradientDrawable().apply {
                             shape = GradientDrawable.RECTANGLE
                             cornerRadius = dp(16).toFloat()
-                            setColor(Color.parseColor("#00B8FF"))
+                            setColor(Color.argb(230, 26, 44, 62))
+                            setStroke(dp(1), Color.argb(210, 62, 102, 134))
                         }
                     }
                     "tool" -> {
@@ -316,21 +348,21 @@ class MainActivity : AppCompatActivity() {
                         setPadding(dp(10), dp(6), dp(10), dp(6))
                         background = GradientDrawable().apply {
                             shape = GradientDrawable.RECTANGLE
-                            cornerRadius = dp(10).toFloat()
-                            setColor(Color.parseColor("#0A1526"))
-                            setStroke(dp(1), Color.parseColor("#1B385E"))
+                            cornerRadius = dp(8).toFloat()
+                            setColor(Color.argb(215, 10, 24, 38))
+                            setStroke(dp(1), Color.argb(190, 32, 82, 122))
                         }
                     }
                     else -> {
-                        setTextColor(Color.parseColor("#E6F2FC"))
+                        setTextColor(Color.parseColor("#EAF5FF"))
                         textSize = 14f
                         setLineSpacing(dp(2).toFloat(), 1f)
-                        setPadding(dp(14), dp(10), dp(14), dp(10))
+                        setPadding(dp(15), dp(11), dp(15), dp(11))
                         background = GradientDrawable().apply {
                             shape = GradientDrawable.RECTANGLE
                             cornerRadius = dp(16).toFloat()
-                            setColor(Color.parseColor("#0F1B30"))
-                            setStroke(dp(1), Color.parseColor("#1E3B63"))
+                            setColor(Color.argb(228, 12, 27, 43))
+                            setStroke(dp(1), Color.argb(215, 36, 106, 152))
                         }
                     }
                 }
@@ -349,24 +381,36 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             ChatStore.listenerStatus.collectLatest { status ->
                 tvListenerStatus.text = status
-                tvHeaderSubtitle.text = status
+                tvHeaderSubtitle.text = "ONLINE // ${status.uppercase()}"
             }
         }
         lifecycleScope.launch {
             ChatStore.isListening.collectLatest { active ->
                 btnToggleWake.text = if (active) "Stop Silent Listener" else "Start Silent Listener"
-                btnToggleWake.backgroundTintList = android.content.res.ColorStateList.valueOf(
-                    if (active) Color.parseColor("#E11D48") else Color.parseColor("#00B8FF")
-                )
-                btnToggleWake.setTextColor(if (active) Color.WHITE else Color.parseColor("#031321"))
+                val d = resources.displayMetrics.density
+                btnToggleWake.background = if (active) {
+                    GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = 8f * d
+                        setColor(Color.rgb(190, 32, 68))
+                        setStroke((1.5f * d).toInt(), Color.rgb(255, 120, 150))
+                    }
+                } else {
+                    HudButtonDrawable(d, primary = true)
+                }
             }
         }
         lifecycleScope.launch {
-            ChatStore.orbState.collectLatest { state -> headerOrb.setState(state) }
+            ChatStore.orbState.collectLatest { state ->
+                headerOrb.setState(state)
+                heroOrb.setState(state)
+            }
         }
         lifecycleScope.launch {
             ChatStore.audioLevel.collectLatest { level ->
-                headerOrb.updateAudio(level, ChatStore.audioBands.value)
+                val bands = ChatStore.audioBands.value
+                headerOrb.updateAudio(level, bands)
+                heroOrb.updateAudio(level, bands)
             }
         }
     }
@@ -374,12 +418,13 @@ class MainActivity : AppCompatActivity() {
     private fun refreshStatuses() {
         val modelOk = ModelManager.isModelReady(this)
         tvModelStatus.text = if (modelOk) "● Offline voice model: Ready (zero chime)" else "○ Offline voice model: Not downloaded"
-        tvModelStatus.setTextColor(Color.parseColor(if (modelOk) "#34D399" else "#94A3B8"))
+        tvModelStatus.setTextColor(Color.parseColor(if (modelOk) "#4ADE80" else "#94A3B8"))
         btnDownloadModel.isEnabled = !modelOk
+        btnDownloadModel.alpha = if (modelOk) 0.55f else 1f
 
         val overlayOk = Settings.canDrawOverlays(this)
         tvOverlayStatus.text = if (overlayOk) "● Blue Jarvis Overlay: Enabled" else "○ Blue Jarvis Overlay: Disabled"
-        tvOverlayStatus.setTextColor(Color.parseColor(if (overlayOk) "#34D399" else "#94A3B8"))
+        tvOverlayStatus.setTextColor(Color.parseColor(if (overlayOk) "#4ADE80" else "#94A3B8"))
 
         btnToggleVoiceReply.text = if (Prefs.isVoiceReplyEnabled(this)) {
             "Jarvis Voice Reply (TTS): ON"
@@ -389,10 +434,10 @@ class MainActivity : AppCompatActivity() {
 
         val shizukuOk = ShizukuHelper.hasPermission()
         tvShizukuStatus.text = (if (shizukuOk) "● " else "○ ") + "Shizuku: ${ShizukuHelper.statusText()}"
-        tvShizukuStatus.setTextColor(Color.parseColor(if (shizukuOk) "#34D399" else "#94A3B8"))
+        tvShizukuStatus.setTextColor(Color.parseColor(if (shizukuOk) "#4ADE80" else "#94A3B8"))
 
         val accessOk = JarvisAccessibilityService.instance != null
         tvAccessStatus.text = if (accessOk) "● Accessibility Service: Enabled" else "○ Accessibility Service: Disabled"
-        tvAccessStatus.setTextColor(Color.parseColor(if (accessOk) "#34D399" else "#94A3B8"))
+        tvAccessStatus.setTextColor(Color.parseColor(if (accessOk) "#4ADE80" else "#94A3B8"))
     }
 }
