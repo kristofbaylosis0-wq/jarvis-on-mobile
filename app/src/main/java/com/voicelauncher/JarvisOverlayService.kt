@@ -24,7 +24,9 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /**
- * Floating blue Jarvis HUD overlay drawn over any app using SYSTEM_ALERT_WINDOW.
+ * Draws a two-layer Jarvis HUD over any app:
+ * 1) Full-screen non-touch-blocking ambient blue edge glow (Gemini-style aura)
+ * 2) Centered glowing Jarvis arc-reactor orb + live caption card
  */
 class JarvisOverlayService : Service() {
 
@@ -57,6 +59,7 @@ class JarvisOverlayService : Service() {
     }
 
     private var windowManager: WindowManager? = null
+    private var edgeGlowView: JarvisEdgeGlowView? = null
     private var rootView: LinearLayout? = null
     private var orbView: JarvisOrbView? = null
     private var captionView: TextView? = null
@@ -115,6 +118,27 @@ class JarvisOverlayService : Service() {
             ).toInt()
         }
 
+        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
+        // Layer 1: Full-screen non-blocking ambient blue edge glow
+        val glow = JarvisEdgeGlowView(this)
+        val glowParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            overlayType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
+
+        // Layer 2: Centered Jarvis Orb + live caption card
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -159,7 +183,7 @@ class JarvisOverlayService : Service() {
         captionView = caption
 
         val hint = TextView(this).apply {
-            text = "Tap overlay to dismiss"
+            text = "Tap orb to dismiss"
             setTextColor(Color.argb(145, 148, 200, 235))
             textSize = 11f
             gravity = Gravity.CENTER
@@ -174,14 +198,7 @@ class JarvisOverlayService : Service() {
         container.addView(caption)
         container.addView(hint)
 
-        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE
-        }
-
-        val params = WindowManager.LayoutParams(
+        val cardParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayType,
@@ -194,10 +211,13 @@ class JarvisOverlayService : Service() {
         }
 
         try {
-            windowManager?.addView(container, params)
+            windowManager?.addView(glow, glowParams)
+            edgeGlowView = glow
+            windowManager?.addView(container, cardParams)
             rootView = container
             observeMetrics()
         } catch (_: Throwable) {
+            removeOverlay()
             stopSelf()
         }
     }
@@ -206,6 +226,7 @@ class JarvisOverlayService : Service() {
         scope.launch {
             ChatStore.audioLevel.collectLatest { level ->
                 orbView?.updateAudio(level, ChatStore.audioBands.value)
+                edgeGlowView?.updateAudio(level)
             }
         }
         scope.launch {
@@ -216,6 +237,7 @@ class JarvisOverlayService : Service() {
         scope.launch {
             ChatStore.orbState.collectLatest { state ->
                 orbView?.setState(state)
+                edgeGlowView?.setState(state)
                 stateBadge?.text = "JARVIS • ${state.uppercase()}"
             }
         }
@@ -228,11 +250,13 @@ class JarvisOverlayService : Service() {
 
     private fun removeOverlay() {
         rootView?.let {
-            try {
-                windowManager?.removeView(it)
-            } catch (_: Throwable) {}
+            try { windowManager?.removeView(it) } catch (_: Throwable) {}
+        }
+        edgeGlowView?.let {
+            try { windowManager?.removeView(it) } catch (_: Throwable) {}
         }
         rootView = null
+        edgeGlowView = null
         orbView = null
         captionView = null
         stateBadge = null
