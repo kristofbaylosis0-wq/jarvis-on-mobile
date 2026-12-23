@@ -33,6 +33,7 @@ class JarvisOrbView @JvmOverloads constructor(
 
     private var targetLevel = 0.22f
     private var smoothLevel = 0.22f
+    private var pitchFactor = 0.5f
     private var isThinking = false
     private var isSpeaking = false
     private var isAnimating = false
@@ -63,6 +64,11 @@ class JarvisOrbView @JvmOverloads constructor(
     }
 
     fun setLevel(level: Float) = setAmplitude(level)
+
+    fun updateAudio(level: Float, pitch: Float = 0.5f) {
+        targetLevel = level.coerceIn(0f, 1f)
+        pitchFactor = pitch.coerceIn(0f, 1f)
+    }
 
     fun setState(state: String) {
         val s = state.lowercase()
@@ -108,7 +114,7 @@ class JarvisOrbView @JvmOverloads constructor(
         val speedMul = when {
             isThinking -> 2.1f
             isSpeaking -> 1.6f
-            else -> 1.0f
+            else -> 1.0f + pitchFactor * 0.25f
         }
         val amp = (0.14f + smoothLevel * 0.86f).coerceIn(0.14f, 1.0f)
 
@@ -118,7 +124,6 @@ class JarvisOrbView @JvmOverloads constructor(
         val amber = Color.parseColor("#FFFFB74D")
         val softAmber = Color.parseColor("#99FFA726")
 
-        // 1. Diagonal crosshair callouts
         if (fullHudMode) {
             val innerD = baseR * 0.96f
             val outerD = baseR * 1.18f
@@ -133,14 +138,12 @@ class JarvisOrbView @JvmOverloads constructor(
                 val shelf = if (cos(rad) > 0) 18f else -18f
                 canvas.drawLine(x2, y2, x2 + shelf, y2, diagPaint)
             }
-            // Horizontal/vertical hairline ticks
             canvas.drawLine(cx - baseR * 1.12f, cy, cx - baseR * 0.42f, cy, diagPaint)
             canvas.drawLine(cx + baseR * 0.42f, cy, cx + baseR * 1.12f, cy, diagPaint)
             canvas.drawLine(cx, cy - baseR * 1.12f, cx, cy - baseR * 0.42f, diagPaint)
             canvas.drawLine(cx, cy + baseR * 0.42f, cx, cy + baseR * 1.12f, diagPaint)
         }
 
-        // 2. Outer halo bloom
         corePaint.shader = RadialGradient(
             cx, cy, baseR * 1.05f,
             intArrayOf(
@@ -153,7 +156,6 @@ class JarvisOrbView @JvmOverloads constructor(
         )
         canvas.drawCircle(cx, cy, baseR * 1.05f, corePaint)
 
-        // 3. Outer 96-tick calibration ring
         val tickR = baseR * 0.98f
         tickPaint.strokeWidth = (baseR * 0.011f).coerceAtLeast(1.2f)
         for (i in 0 until 96) {
@@ -172,7 +174,6 @@ class JarvisOrbView @JvmOverloads constructor(
             canvas.drawLine(x1, y1, x2, y2, tickPaint)
         }
 
-        // 4. Counter-rotating cyan + amber segmented arcs
         val rArcOuter = baseR * 0.85f
         oval.set(cx - rArcOuter, cy - rArcOuter, cx + rArcOuter, cy + rArcOuter)
         val rot1 = (t * 28f * speedMul) % 360f
@@ -193,14 +194,13 @@ class JarvisOrbView @JvmOverloads constructor(
         ringPaint.color = lightCyan
         canvas.drawArc(oval, rot2 + 95f, 52f, false, ringPaint)
 
-        // 5. Audio-reactive circular waveform ticks around core
         val waveBaseR = baseR * 0.56f
         val barCount = 56
         wavePaint.strokeWidth = (baseR * 0.015f).coerceAtLeast(1.6f)
         for (i in 0 until barCount) {
             val angleDeg = (360f / barCount) * i
             val rad = Math.toRadians((angleDeg + t * 14f).toDouble())
-            val wave = (0.35f + 0.65f * kotlin.math.abs(sin(t * 5.2f + i * 0.45f)))
+            val wave = (0.35f + 0.65f * kotlin.math.abs(sin(t * (5.2f + pitchFactor * 2f) + i * 0.45f)))
             val hBar = (baseR * 0.04f) + wave * amp * baseR * 0.14f
             wavePaint.color = if (i % 7 == 0) lightCyan else cyan
             val x1 = cx + cos(rad).toFloat() * (waveBaseR - hBar * 0.42f)
@@ -210,7 +210,6 @@ class JarvisOrbView @JvmOverloads constructor(
             canvas.drawLine(x1, y1, x2, y2, wavePaint)
         }
 
-        // 6. Inner plasma core ring + electric filaments
         val coreR = baseR * (0.31f + 0.04f * sin(t * 4.0f) + 0.04f * amp)
         corePaint.shader = RadialGradient(
             cx, cy, coreR * 1.4f,
@@ -231,7 +230,6 @@ class JarvisOrbView @JvmOverloads constructor(
         canvas.drawArc(oval, t * 75f, 115f, false, ringPaint)
         canvas.drawArc(oval, t * 75f + 180f, 105f, false, ringPaint)
 
-        // 7. Optional horizontal audio-reactive waveform wings (Chat hero)
         if (fullHudMode && showHorizontalWings) {
             drawHorizontalWing(canvas, cx - baseR * 1.04f, cy, -1f, baseR * 0.52f, t, amp, cyan)
             drawHorizontalWing(canvas, cx + baseR * 1.04f, cy, 1f, baseR * 0.52f, t, amp, cyan)

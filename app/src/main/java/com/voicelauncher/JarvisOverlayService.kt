@@ -3,7 +3,9 @@ package com.voicelauncher
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -21,8 +23,6 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.graphics.Canvas
-import android.graphics.Paint
 import kotlin.math.abs
 import kotlin.math.sin
 
@@ -151,7 +151,6 @@ class JarvisOverlayService : Service() {
 
         val root = FrameLayout(this)
 
-        // 1. Full-screen non-touch-blocking edge glow + blueprint grid + rulers
         val edgeGlow = JarvisEdgeGlowView(this)
         root.addView(
             edgeGlow,
@@ -161,7 +160,6 @@ class JarvisOverlayService : Service() {
             )
         )
 
-        // 2. Centered floating Voice Interaction Protocol card
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -191,7 +189,6 @@ class JarvisOverlayService : Service() {
         }
         card.addView(orb, orbParams)
 
-        // Flanking waveform status row: —||||— Listening —||||—
         val statusRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -228,7 +225,6 @@ class JarvisOverlayService : Service() {
         }
         root.addView(card, cardParams)
 
-        // 3. Bottom glowing capsule bar (live transcript; tap opens Chat tab)
         val pill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -281,7 +277,6 @@ class JarvisOverlayService : Service() {
         }
         root.addView(pill, pillParams)
 
-        // Tap outside card dismisses cleanly
         root.setOnClickListener { removeOverlay() }
 
         rootView = root
@@ -337,9 +332,6 @@ class JarvisOverlayService : Service() {
             resources.displayMetrics
         ).toInt()
 
-    /**
-     * Compact animated cyan equalizer flanking the "Listening" label and bottom pill.
-     */
     private class MiniWaveformView(
         context: Context,
         private val bars: Int = 12,
@@ -426,6 +418,15 @@ class JarvisOverlayService : Service() {
                 if (transcript != null) putExtra(EXTRA_TRANSCRIPT, transcript)
                 if (level >= 0f) putExtra(EXTRA_LEVEL, level)
                 if (autoHideMs > 0L) putExtra(EXTRA_AUTO_HIDE_MS, autoHideMs)
+            }
+            runCatching { context.startService(i) }
+        }
+
+        fun scheduleHide(context: Context, delayMs: Long = 2200L) {
+            if (!Settings.canDrawOverlays(context)) return
+            val i = Intent(context, JarvisOverlayService::class.java).apply {
+                action = ACTION_UPDATE
+                putExtra(EXTRA_AUTO_HIDE_MS, delayMs)
             }
             runCatching { context.startService(i) }
         }

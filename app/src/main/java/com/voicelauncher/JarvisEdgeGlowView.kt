@@ -25,6 +25,7 @@ class JarvisEdgeGlowView @JvmOverloads constructor(
 
     private var targetLevel = 0.25f
     private var smoothLevel = 0.25f
+    private var pitchFactor = 0.5f
     private var isThinking = false
     private var isSpeaking = false
     private var isAnimating = false
@@ -67,6 +68,11 @@ class JarvisEdgeGlowView @JvmOverloads constructor(
 
     fun setLevel(level: Float) = setAmplitude(level)
 
+    fun updateAudio(level: Float, pitch: Float = 0.5f) {
+        targetLevel = level.coerceIn(0f, 1f)
+        pitchFactor = pitch.coerceIn(0f, 1f)
+    }
+
     fun setState(state: String) {
         val s = state.lowercase()
         isThinking = s.contains("think") || s.contains("process")
@@ -104,13 +110,11 @@ class JarvisEdgeGlowView @JvmOverloads constructor(
 
         val t = SystemClock.uptimeMillis() * 0.0022f
         smoothLevel += (targetLevel - smoothLevel) * 0.16f
-        val pulse = 0.5f + 0.5f * sin(t * if (isThinking) 3.2f else 1.4f)
+        val pulse = 0.5f + 0.5f * sin(t * (if (isThinking) 3.2f else 1.4f + pitchFactor * 0.6f))
         val energy = (0.38f + smoothLevel * 0.62f + pulse * 0.16f).coerceIn(0.25f, 1.0f)
 
-        // Deep tinted backdrop
         canvas.drawRect(0f, 0f, w, h, bgPaint)
 
-        // Blueprint grid
         val gridStep = (w / 10f).coerceIn(64f, 110f)
         var x = gridStep
         while (x < w) {
@@ -123,18 +127,15 @@ class JarvisEdgeGlowView @JvmOverloads constructor(
             y += gridStep
         }
 
-        // Subtle inner side rails
         val railInset = w * 0.045f
         canvas.drawLine(railInset, h * 0.07f, railInset, h * 0.93f, frameLinePaint)
         canvas.drawLine(w - railInset, h * 0.07f, w - railInset, h * 0.93f, frameLinePaint)
 
-        // Left & right calibration ruler tick blocks
         drawRulerBand(canvas, railInset, h * 0.22f, h * 0.44f, isLeft = true)
         drawRulerBand(canvas, w - railInset, h * 0.20f, h * 0.46f, isLeft = false)
         drawRulerBand(canvas, railInset, h * 0.60f, h * 0.78f, isLeft = true)
         drawRulerBand(canvas, w - railInset, h * 0.62f, h * 0.80f, isLeft = false)
 
-        // Edge glow colors (subtle tint shift when thinking/speaking)
         val baseRgb = when {
             isSpeaking -> intArrayOf(56, 226, 255)
             isThinking -> intArrayOf(96, 165, 250)
@@ -148,7 +149,6 @@ class JarvisEdgeGlowView @JvmOverloads constructor(
         val sideBand = (w * 0.20f) * (0.85f + energy * 0.35f)
         val tbBand = (h * 0.14f) * (0.85f + energy * 0.35f)
 
-        // Left edge glow
         edgePaint.shader = LinearGradient(
             0f, 0f, sideBand, 0f,
             intArrayOf(cStrong, cSoft, Color.TRANSPARENT),
@@ -157,7 +157,6 @@ class JarvisEdgeGlowView @JvmOverloads constructor(
         )
         canvas.drawRect(0f, 0f, sideBand, h, edgePaint)
 
-        // Right edge glow
         edgePaint.shader = LinearGradient(
             w, 0f, w - sideBand, 0f,
             intArrayOf(cStrong, cSoft, Color.TRANSPARENT),
@@ -166,7 +165,6 @@ class JarvisEdgeGlowView @JvmOverloads constructor(
         )
         canvas.drawRect(w - sideBand, 0f, w, h, edgePaint)
 
-        // Top edge glow
         edgePaint.shader = LinearGradient(
             0f, 0f, 0f, tbBand,
             intArrayOf(cStrong, cSoft, Color.TRANSPARENT),
@@ -175,7 +173,6 @@ class JarvisEdgeGlowView @JvmOverloads constructor(
         )
         canvas.drawRect(0f, 0f, w, tbBand, edgePaint)
 
-        // Bottom edge glow (slightly stronger for Gemini-like bottom aura)
         val bottomBand = tbBand * 1.25f
         edgePaint.shader = LinearGradient(
             0f, h, 0f, h - bottomBand,

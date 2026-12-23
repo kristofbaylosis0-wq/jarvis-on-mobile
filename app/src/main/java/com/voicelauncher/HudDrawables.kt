@@ -74,22 +74,18 @@ class HudPanelDrawable(
         // Glowing corner brackets
         val arm = c * 1.35f
         val bracket = Path().apply {
-            // Top-left
             moveTo(left, top + arm)
             lineTo(left, top + c)
             lineTo(left + c, top)
             lineTo(left + arm, top)
-            // Top-right
             moveTo(right - arm, top)
             lineTo(right - c, top)
             lineTo(right, top + c)
             lineTo(right, top + arm)
-            // Bottom-right
             moveTo(right, bottom - arm)
             lineTo(right, bottom - c)
             lineTo(right - c, bottom)
             lineTo(right - arm, bottom)
-            // Bottom-left
             moveTo(left + arm, bottom)
             lineTo(left + c, bottom)
             lineTo(left, bottom - c)
@@ -97,7 +93,6 @@ class HudPanelDrawable(
         }
         canvas.drawPath(bracket, accentPaint)
 
-        // Small top-right tech ticks
         val txStart = right - c - 56f
         if (txStart > left + c + 40f) {
             for (i in 0 until 5) {
@@ -127,11 +122,12 @@ class HudPanelDrawable(
 
 /**
  * Chamfered primary (cyan gradient) or secondary (dark-steel) Stark-HUD button.
+ * Parameter order matches MainActivity callers: (primary, cornerCutPx, activeDanger).
  */
 class HudButtonDrawable(
     private val primary: Boolean = false,
-    private val activeDanger: Boolean = false,
-    private val cornerCutPx: Float = 16f
+    private val cornerCutPx: Float = 16f,
+    private val activeDanger: Boolean = false
 ) : Drawable() {
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -282,32 +278,26 @@ class ProtocolCardDrawable(
         val outerPath = buildChamferPath(left, top, right, bottom, c)
         val innerPath = buildChamferPath(left + 12f, top + 12f, right - 12f, bottom - 12f, (c - 8f).coerceAtLeast(12f))
 
-        // Layered glow + glass fill + double border
         canvas.drawPath(outerPath, outerGlowPaint)
         canvas.drawPath(outerPath, fillPaint)
         canvas.drawPath(outerPath, midGlowPaint)
         canvas.drawPath(outerPath, crispBorderPaint)
         canvas.drawPath(innerPath, innerBorderPaint)
 
-        // Heavy chamfered corner brackets
         val arm = c * 1.45f
         val bracket = Path().apply {
-            // Top-left
             moveTo(left - 1f, top + arm)
             lineTo(left - 1f, top + c)
             lineTo(left + c, top - 1f)
             lineTo(left + arm, top - 1f)
-            // Top-right
             moveTo(right - arm, top - 1f)
             lineTo(right - c, top - 1f)
             lineTo(right + 1f, top + c)
             lineTo(right + 1f, top + arm)
-            // Bottom-right
             moveTo(right + 1f, bottom - arm)
             lineTo(right + 1f, bottom - c)
             lineTo(right - c, bottom + 1f)
             lineTo(right - arm, bottom + 1f)
-            // Bottom-left
             moveTo(left + arm, bottom + 1f)
             lineTo(left + c, bottom + 1f)
             lineTo(left - 1f, bottom - c)
@@ -315,13 +305,11 @@ class ProtocolCardDrawable(
         }
         canvas.drawPath(bracket, bracketPaint)
 
-        // Top & bottom center laser flares
         val cx = (left + right) / 2f
         val flareHalf = ((right - left) * 0.28f).coerceAtLeast(90f)
         drawCenterFlare(canvas, cx, top, flareHalf)
         drawCenterFlare(canvas, cx, bottom, flareHalf)
 
-        // Left & right mid edge subtle vertical glow highlights
         val cy = (top + bottom) / 2f
         val vHalf = ((bottom - top) * 0.16f).coerceAtLeast(50f)
         flarePaint.strokeWidth = 10f
