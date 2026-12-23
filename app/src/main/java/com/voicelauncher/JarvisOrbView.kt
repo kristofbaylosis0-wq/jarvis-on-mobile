@@ -3,26 +3,24 @@ package com.voicelauncher
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.View
-import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Full Stark-inspired J.A.R.V.I.S. arc-reactor orb with:
- * - Dual cyan + amber/gold segmented counter-rotating rings
- * - Radial audio-reactive frequency ticks
- * - Optional horizontal HUD waveform wings + corner telemetry mini-bars (fullMode = true)
+ * Stark-HUD Arc Reactor orb with:
+ * - Glowing plasma-blue core
+ * - Counter-rotating cyan + amber/gold segmented rings
+ * - 96-tick outer calibration ring
+ * - Audio-reactive waveform ring & optional horizontal wings
+ * - Diagonal callout connector lines in fullHudMode
  */
 class JarvisOrbView @JvmOverloads constructor(
     context: Context,
@@ -31,51 +29,68 @@ class JarvisOrbView @JvmOverloads constructor(
 ) : View(context, attrs, defStyleAttr) {
 
     var fullHudMode: Boolean = false
+    var showHorizontalWings: Boolean = true
 
-    private var smoothLevel = 0f
-    private var targetLevel = 0f
-    private var smoothBands = FloatArray(8)
-    private var targetBands = FloatArray(8)
-    private var orbState = "listening" // idle, listening, thinking, speaking
-    private var lastFrameMs = SystemClock.uptimeMillis()
-    private var rotationAngle = 0f
+    private var targetLevel = 0.22f
+    private var smoothLevel = 0.22f
+    private var isThinking = false
+    private var isSpeaking = false
+    private var isAnimating = false
 
-    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val oval = RectF()
+
+    private val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.BUTT
-    }
-    private val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
-    }
-    private val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
     }
     private val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
     }
-    private val hudLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
     }
-    private val hudBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
+    private val diagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.6f
+        color = Color.parseColor("#6600D8FF")
     }
-    private val arcRect = RectF()
-    private val calloutPath = Path()
 
-    fun updateAudio(level: Float, bands: FloatArray) {
+    fun setAmplitude(level: Float) {
         targetLevel = level.coerceIn(0f, 1f)
-        val n = min(bands.size, targetBands.size)
-        for (i in 0 until n) {
-            targetBands[i] = bands[i].coerceIn(0f, 1f)
+    }
+
+    fun setLevel(level: Float) = setAmplitude(level)
+
+    fun setState(state: String) {
+        val s = state.lowercase()
+        isThinking = s.contains("think") || s.contains("process")
+        isSpeaking = s.contains("speak") || s.contains("reply")
+    }
+
+    fun setMode(mode: String) = setState(mode)
+
+    fun start() {
+        if (!isAnimating) {
+            isAnimating = true
+            postInvalidateOnAnimation()
         }
     }
 
-    fun setState(state: String) {
-        orbState = state
+    fun stop() {
+        isAnimating = false
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        start()
+    }
+
+    override fun onDetachedFromWindow() {
+        stop()
+        super.onDetachedFromWindow()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -84,266 +99,171 @@ class JarvisOrbView @JvmOverloads constructor(
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
-        val now = SystemClock.uptimeMillis()
-        val dt = ((now - lastFrameMs).coerceIn(1L, 50L)) / 1000f
-        lastFrameMs = now
-
-        smoothLevel += (targetLevel - smoothLevel) * (dt * 14f).coerceIn(0f, 1f)
-        for (i in smoothBands.indices) {
-            smoothBands[i] += (targetBands[i] - smoothBands[i]) * (dt * 12f).coerceIn(0f, 1f)
-        }
-
-        val speed = when (orbState) {
-            "thinking" -> 92f
-            "speaking" -> 52f
-            "listening" -> 34f + smoothLevel * 55f
-            else -> 18f
-        }
-        rotationAngle = (rotationAngle + speed * dt) % 360f
-
         val cx = w / 2f
         val cy = h / 2f
-        val baseRadius = min(w, h) * if (fullHudMode) 0.25f else 0.28f
-        val timeSec = now / 1000f
+        val baseR = min(w, h) * if (fullHudMode && showHorizontalWings) 0.34f else 0.41f
 
-        val energy = if (orbState == "speaking") {
-            (0.32f + 0.24f * abs(sin(timeSec * 8.5f)) + smoothLevel * 0.38f).coerceIn(0f, 1f)
-        } else {
-            (0.06f + smoothLevel * 0.94f).coerceIn(0f, 1f)
+        val t = SystemClock.uptimeMillis() * 0.001f
+        smoothLevel += (targetLevel - smoothLevel) * 0.18f
+        val speedMul = when {
+            isThinking -> 2.1f
+            isSpeaking -> 1.6f
+            else -> 1.0f
+        }
+        val amp = (0.14f + smoothLevel * 0.86f).coerceIn(0.14f, 1.0f)
+
+        val cyan = Color.parseColor("#FF00E5FF")
+        val lightCyan = Color.parseColor("#FFB5F8FF")
+        val deepCyan = Color.parseColor("#6600A8CC")
+        val amber = Color.parseColor("#FFFFB74D")
+        val softAmber = Color.parseColor("#99FFA726")
+
+        // 1. Diagonal crosshair callouts
+        if (fullHudMode) {
+            val innerD = baseR * 0.96f
+            val outerD = baseR * 1.18f
+            val diagAngles = floatArrayOf(45f, 135f, 225f, 315f)
+            for (deg in diagAngles) {
+                val rad = Math.toRadians(deg.toDouble())
+                val x1 = cx + cos(rad).toFloat() * innerD
+                val y1 = cy + sin(rad).toFloat() * innerD
+                val x2 = cx + cos(rad).toFloat() * outerD
+                val y2 = cy + sin(rad).toFloat() * outerD
+                canvas.drawLine(x1, y1, x2, y2, diagPaint)
+                val shelf = if (cos(rad) > 0) 18f else -18f
+                canvas.drawLine(x2, y2, x2 + shelf, y2, diagPaint)
+            }
+            // Horizontal/vertical hairline ticks
+            canvas.drawLine(cx - baseR * 1.12f, cy, cx - baseR * 0.42f, cy, diagPaint)
+            canvas.drawLine(cx + baseR * 0.42f, cy, cx + baseR * 1.12f, cy, diagPaint)
+            canvas.drawLine(cx, cy - baseR * 1.12f, cx, cy - baseR * 0.42f, diagPaint)
+            canvas.drawLine(cx, cy + baseR * 0.42f, cx, cy + baseR * 1.12f, diagPaint)
         }
 
-        val cyanBright = Color.rgb(120, 234, 255)
-        val cyanPrimary = Color.rgb(0, 188, 255)
-        val cyanDim = Color.argb(135, 38, 165, 224)
-        val amberBright = Color.rgb(255, 178, 72)
-        val amberDim = Color.argb(195, 245, 146, 48)
-
-        // 1. Soft radial core aura
-        val glowRadius = baseRadius * (1.85f + energy * 0.65f)
-        glowPaint.shader = RadialGradient(
-            cx, cy, glowRadius,
+        // 2. Outer halo bloom
+        corePaint.shader = RadialGradient(
+            cx, cy, baseR * 1.05f,
             intArrayOf(
-                Color.argb((125 + energy * 85).toInt().coerceIn(0, 255), 0, 195, 255),
-                Color.argb((42 + energy * 45).toInt().coerceIn(0, 255), 0, 120, 210),
+                Color.argb((125 + 65 * amp).toInt(), 0, 212, 255),
+                Color.argb(46, 0, 140, 220),
                 Color.TRANSPARENT
             ),
             floatArrayOf(0f, 0.45f, 1f),
             Shader.TileMode.CLAMP
         )
-        canvas.drawCircle(cx, cy, glowRadius, glowPaint)
+        canvas.drawCircle(cx, cy, baseR * 1.05f, corePaint)
 
-        // 2. Full HUD wings + corner telemetry mini-charts (Chat centerpiece only)
-        if (fullHudMode && w > 260f) {
-            drawTelemetryCorners(canvas, w, h, cx, cy, baseRadius, timeSec, energy, cyanPrimary, amberBright)
-            drawHorizontalWaveWings(canvas, w, cy, baseRadius, timeSec, energy, cyanBright)
+        // 3. Outer 96-tick calibration ring
+        val tickR = baseR * 0.98f
+        tickPaint.strokeWidth = (baseR * 0.011f).coerceAtLeast(1.2f)
+        for (i in 0 until 96) {
+            val angle = Math.toRadians((i * 3.75) + (t * 6.0 * speedMul))
+            val isMajor = i % 8 == 0
+            val len = if (isMajor) baseR * 0.085f else baseR * 0.042f
+            tickPaint.color = when {
+                isMajor && (i % 16 == 0) -> amber
+                isMajor -> lightCyan
+                else -> deepCyan
+            }
+            val x1 = cx + cos(angle).toFloat() * (tickR - len)
+            val y1 = cy + sin(angle).toFloat() * (tickR - len)
+            val x2 = cx + cos(angle).toFloat() * tickR
+            val y2 = cy + sin(angle).toFloat() * tickR
+            canvas.drawLine(x1, y1, x2, y2, tickPaint)
         }
 
-        // 3. Outer thin precision degree ticks ring
-        val outerTickIn = baseRadius * 1.18f
-        val outerTickOut = baseRadius * (1.28f + energy * 0.05f)
-        tickPaint.strokeWidth = (baseRadius * 0.016f).coerceAtLeast(1.5f)
-        val tickCount = if (fullHudMode) 96 else 36
-        for (i in 0 until tickCount) {
-            val a = Math.toRadians((i * 360.0 / tickCount) + rotationAngle * 0.22)
-            val ca = cos(a).toFloat()
-            val sa = sin(a).toFloat()
-            val bandVal = smoothBands[i % smoothBands.size]
-            val extra = if (i % 4 == 0) baseRadius * 0.05f else 0f
-            val reach = outerTickOut + extra + bandVal * baseRadius * 0.14f
-            tickPaint.color = if (i % 12 == 0) amberDim else cyanDim
-            canvas.drawLine(
-                cx + ca * outerTickIn, cy + sa * outerTickIn,
-                cx + ca * reach, cy + sa * reach,
-                tickPaint
-            )
-        }
+        // 4. Counter-rotating cyan + amber segmented arcs
+        val rArcOuter = baseR * 0.85f
+        oval.set(cx - rArcOuter, cy - rArcOuter, cx + rArcOuter, cy + rArcOuter)
+        val rot1 = (t * 28f * speedMul) % 360f
+        ringPaint.strokeWidth = (baseR * 0.036f).coerceAtLeast(2.5f)
+        ringPaint.color = cyan
+        canvas.drawArc(oval, rot1, 78f, false, ringPaint)
+        canvas.drawArc(oval, rot1 + 145f, 64f, false, ringPaint)
+        ringPaint.color = amber
+        canvas.drawArc(oval, rot1 + 250f, 38f, false, ringPaint)
 
-        // 4. Outer segmented cyan + amber dual arcs
-        val rOuter = baseRadius * (1.08f + energy * 0.06f)
-        arcRect.set(cx - rOuter, cy - rOuter, cx + rOuter, cy + rOuter)
-        ringPaint.strokeWidth = (baseRadius * 0.052f).coerceAtLeast(3f)
-        ringPaint.color = cyanPrimary
-        canvas.drawArc(arcRect, rotationAngle, 68f, false, ringPaint)
-        canvas.drawArc(arcRect, rotationAngle + 180f, 82f, false, ringPaint)
+        val rArcMid = baseR * 0.74f
+        oval.set(cx - rArcMid, cy - rArcMid, cx + rArcMid, cy + rArcMid)
+        val rot2 = (-t * 42f * speedMul) % 360f
+        ringPaint.strokeWidth = (baseR * 0.022f).coerceAtLeast(1.8f)
+        ringPaint.color = softAmber
+        canvas.drawArc(oval, rot2, 54f, false, ringPaint)
+        canvas.drawArc(oval, rot2 + 180f, 68f, false, ringPaint)
+        ringPaint.color = lightCyan
+        canvas.drawArc(oval, rot2 + 95f, 52f, false, ringPaint)
 
-        ringPaint.color = amberBright
-        ringPaint.strokeWidth = (baseRadius * 0.036f).coerceAtLeast(2.2f)
-        canvas.drawArc(arcRect, rotationAngle + 98f, 34f, false, ringPaint)
-        canvas.drawArc(arcRect, rotationAngle + 286f, 26f, false, ringPaint)
-
-        // 5. Counter-rotating mid cyan + warm-gold telemetry ring
-        val rMid = baseRadius * 0.88f
-        arcRect.set(cx - rMid, cy - rMid, cx + rMid, cy + rMid)
-        ringPaint.color = cyanBright
-        ringPaint.strokeWidth = (baseRadius * 0.032f).coerceAtLeast(2f)
-        for (k in 0 until 3) {
-            canvas.drawArc(arcRect, -rotationAngle * 1.35f + k * 120f, 64f, false, ringPaint)
-        }
-        ringPaint.color = amberDim
-        ringPaint.strokeWidth = (baseRadius * 0.022f).coerceAtLeast(1.6f)
-        canvas.drawArc(arcRect, -rotationAngle * 1.35f + 78f, 26f, false, ringPaint)
-        canvas.drawArc(arcRect, -rotationAngle * 1.35f + 258f, 26f, false, ringPaint)
-
-        // 6. Audio-reactive inner radial bars
-        val barCount = if (fullHudMode) 48 else 24
-        val innerWaveR = baseRadius * 0.62f
-        wavePaint.strokeWidth = (baseRadius * 0.024f).coerceAtLeast(1.8f)
+        // 5. Audio-reactive circular waveform ticks around core
+        val waveBaseR = baseR * 0.56f
+        val barCount = 56
+        wavePaint.strokeWidth = (baseR * 0.015f).coerceAtLeast(1.6f)
         for (i in 0 until barCount) {
-            val angleRad = (i * 2.0 * PI / barCount) + Math.toRadians((rotationAngle * 0.5f).toDouble())
-            val bandVal = if (orbState == "speaking") {
-                0.28f + 0.55f * abs(sin(timeSec * 7.2f + i * 0.45f))
-            } else {
-                smoothBands[i % smoothBands.size]
-            }
-            val barLen = baseRadius * (0.045f + bandVal * 0.16f + energy * 0.08f)
-            val ca = cos(angleRad).toFloat()
-            val sa = sin(angleRad).toFloat()
-            wavePaint.color = if (i in 8..16 || i in 30..36) {
-                Color.argb(215, 255, 178, 72)
-            } else {
-                Color.argb(210, 95, 224, 255)
-            }
-            canvas.drawLine(
-                cx + ca * innerWaveR, cy + sa * innerWaveR,
-                cx + ca * (innerWaveR + barLen), cy + sa * (innerWaveR + barLen),
-                wavePaint
-            )
+            val angleDeg = (360f / barCount) * i
+            val rad = Math.toRadians((angleDeg + t * 14f).toDouble())
+            val wave = (0.35f + 0.65f * kotlin.math.abs(sin(t * 5.2f + i * 0.45f)))
+            val hBar = (baseR * 0.04f) + wave * amp * baseR * 0.14f
+            wavePaint.color = if (i % 7 == 0) lightCyan else cyan
+            val x1 = cx + cos(rad).toFloat() * (waveBaseR - hBar * 0.42f)
+            val y1 = cy + sin(rad).toFloat() * (waveBaseR - hBar * 0.42f)
+            val x2 = cx + cos(rad).toFloat() * (waveBaseR + hBar * 0.58f)
+            val y2 = cy + sin(rad).toFloat() * (waveBaseR + hBar * 0.58f)
+            canvas.drawLine(x1, y1, x2, y2, wavePaint)
         }
 
-        // 7. Inner bright arc ring
-        val rInner = baseRadius * 0.52f
-        arcRect.set(cx - rInner, cy - rInner, cx + rInner, cy + rInner)
-        ringPaint.color = Color.argb(235, 165, 240, 255)
-        ringPaint.strokeWidth = (baseRadius * 0.032f).coerceAtLeast(2f)
-        canvas.drawArc(arcRect, rotationAngle * 1.8f, 110f, false, ringPaint)
-        canvas.drawArc(arcRect, rotationAngle * 1.8f + 150f, 140f, false, ringPaint)
-
-        // 8. Glowing white-cyan reactor core
-        val coreR = baseRadius * (0.36f + energy * 0.10f)
+        // 6. Inner plasma core ring + electric filaments
+        val coreR = baseR * (0.31f + 0.04f * sin(t * 4.0f) + 0.04f * amp)
         corePaint.shader = RadialGradient(
-            cx, cy, coreR,
+            cx, cy, coreR * 1.4f,
             intArrayOf(
                 Color.WHITE,
-                cyanBright,
-                cyanPrimary,
-                Color.argb(30, 0, 120, 220)
+                Color.parseColor("#FF79F2FF"),
+                Color.parseColor("#CC00B4E6"),
+                Color.TRANSPARENT
             ),
-            floatArrayOf(0f, 0.34f, 0.72f, 1f),
+            floatArrayOf(0f, 0.28f, 0.62f, 1f),
             Shader.TileMode.CLAMP
         )
-        canvas.drawCircle(cx, cy, coreR, corePaint)
+        canvas.drawCircle(cx, cy, coreR * 1.4f, corePaint)
 
-        postInvalidateOnAnimation()
+        oval.set(cx - coreR * 1.15f, cy - coreR * 1.15f, cx + coreR * 1.15f, cy + coreR * 1.15f)
+        ringPaint.strokeWidth = (baseR * 0.025f).coerceAtLeast(2f)
+        ringPaint.color = lightCyan
+        canvas.drawArc(oval, t * 75f, 115f, false, ringPaint)
+        canvas.drawArc(oval, t * 75f + 180f, 105f, false, ringPaint)
+
+        // 7. Optional horizontal audio-reactive waveform wings (Chat hero)
+        if (fullHudMode && showHorizontalWings) {
+            drawHorizontalWing(canvas, cx - baseR * 1.04f, cy, -1f, baseR * 0.52f, t, amp, cyan)
+            drawHorizontalWing(canvas, cx + baseR * 1.04f, cy, 1f, baseR * 0.52f, t, amp, cyan)
+        }
+
+        corePaint.shader = null
+
+        if (isAnimating) {
+            postInvalidateOnAnimation()
+        }
     }
 
-    private fun drawHorizontalWaveWings(
+    private fun drawHorizontalWing(
         canvas: Canvas,
-        w: Float,
+        startX: Float,
         cy: Float,
-        baseRadius: Float,
-        timeSec: Float,
-        energy: Float,
-        cyanBright: Int
+        dir: Float,
+        length: Float,
+        t: Float,
+        amp: Float,
+        color: Int
     ) {
-        val cx = w / 2f
-        val startOffset = baseRadius * 1.32f
-        val wingWidth = (cx - startOffset - 18f).coerceAtLeast(0f)
-        if (wingWidth < 20f) return
-
         val bars = 14
-        val step = wingWidth / bars
-        wavePaint.strokeWidth = 3.2f
-        wavePaint.color = cyanBright
-
-        for (side in intArrayOf(-1, 1)) {
-            for (i in 0 until bars) {
-                val frac = 1f - (i.toFloat() / bars)
-                val x = cx + side * (startOffset + i * step + step * 0.5f)
-                val band = smoothBands[i % smoothBands.size]
-                val wave = 0.35f + 0.65f * abs(sin(timeSec * 6.5f + i * 0.7f))
-                val halfH = baseRadius * (0.04f + frac * (0.14f + (energy * 0.24f + band * 0.22f) * wave))
-                wavePaint.alpha = (95 + frac * 155).toInt().coerceIn(60, 255)
-                canvas.drawLine(x, cy - halfH, x, cy + halfH, wavePaint)
-            }
-        }
-    }
-
-    private fun drawTelemetryCorners(
-        canvas: Canvas,
-        w: Float,
-        h: Float,
-        cx: Float,
-        cy: Float,
-        baseRadius: Float,
-        timeSec: Float,
-        energy: Float,
-        cyan: Int,
-        amber: Int
-    ) {
-        hudLinePaint.strokeWidth = 2f
-        val diag = baseRadius * 1.15f
-
-        // Top-left cyan callout + mini spectrum bars
-        hudLinePaint.color = Color.argb(170, 56, 198, 255)
-        calloutPath.reset()
-        calloutPath.moveTo(cx - diag * 0.78f, cy - diag * 0.78f)
-        calloutPath.lineTo(cx - diag * 1.18f, cy - diag * 1.18f)
-        calloutPath.lineTo(w * 0.08f, cy - diag * 1.18f)
-        canvas.drawPath(calloutPath, hudLinePaint)
-
-        hudBarPaint.color = cyan
-        val tlBaseY = cy - diag * 1.24f
-        for (i in 0 until 12) {
-            val bh = 6f + (18f + energy * 18f) * (0.25f + 0.75f * abs(sin(timeSec * 4.2f + i * 0.6f)))
-            val bx = w * 0.08f + i * 8f
-            canvas.drawRect(bx, tlBaseY - bh, bx + 4f, tlBaseY, hudBarPaint)
-        }
-
-        // Top-right amber callout + mini spectrum bars
-        hudLinePaint.color = Color.argb(185, 255, 174, 72)
-        calloutPath.reset()
-        calloutPath.moveTo(cx + diag * 0.78f, cy - diag * 0.78f)
-        calloutPath.lineTo(cx + diag * 1.18f, cy - diag * 1.18f)
-        calloutPath.lineTo(w * 0.92f, cy - diag * 1.18f)
-        canvas.drawPath(calloutPath, hudLinePaint)
-
-        hudBarPaint.color = amber
-        val trBaseY = cy - diag * 1.24f
-        for (i in 0 until 12) {
-            val bh = 5f + (16f + energy * 20f) * (0.25f + 0.75f * abs(sin(timeSec * 3.8f + i * 0.8f)))
-            val bx = w * 0.92f - i * 8f - 4f
-            canvas.drawRect(bx, trBaseY - bh, bx + 4f, trBaseY, hudBarPaint)
-        }
-
-        // Bottom-left cyan diagnostic bars
-        hudLinePaint.color = Color.argb(165, 56, 198, 255)
-        calloutPath.reset()
-        calloutPath.moveTo(cx - diag * 0.75f, cy + diag * 0.75f)
-        calloutPath.lineTo(cx - diag * 1.15f, cy + diag * 1.18f)
-        calloutPath.lineTo(w * 0.08f, cy + diag * 1.18f)
-        canvas.drawPath(calloutPath, hudLinePaint)
-
-        hudBarPaint.color = Color.argb(190, 82, 212, 255)
-        val blY = cy + diag * 1.08f
-        for (i in 0 until 8) {
-            val bx = w * 0.08f + i * 9f
-            canvas.drawRect(bx, blY - 10f, bx + 5f, blY, hudBarPaint)
-        }
-
-        // Bottom-right amber telemetry line
-        hudLinePaint.color = Color.argb(180, 255, 174, 72)
-        calloutPath.reset()
-        calloutPath.moveTo(cx + diag * 0.75f, cy + diag * 0.75f)
-        calloutPath.lineTo(cx + diag * 1.15f, cy + diag * 1.18f)
-        calloutPath.lineTo(w * 0.92f, cy + diag * 1.18f)
-        canvas.drawPath(calloutPath, hudLinePaint)
-
-        hudBarPaint.color = Color.argb(200, 255, 178, 72)
-        val brY = cy + diag * 1.12f
-        for (i in 0 until 10) {
-            val bh = 4f + 12f * abs(sin(timeSec * 3.1f + i * 0.9f))
-            val bx = w * 0.92f - i * 8f - 4f
-            canvas.drawRect(bx, brY - bh, bx + 4f, brY, hudBarPaint)
+        val step = length / bars
+        wavePaint.color = color
+        wavePaint.strokeWidth = 2.6f
+        for (i in 0 until bars) {
+            val env = sin((i.toFloat() / (bars - 1)) * Math.PI).toFloat()
+            val mod = 0.25f + 0.75f * kotlin.math.abs(sin(t * 6.5f + i * 0.62f))
+            val halfH = 3f + env * mod * amp * 42f
+            val x = startX + dir * (i * step)
+            canvas.drawLine(x, cy - halfH, x, cy + halfH, wavePaint)
         }
     }
 }

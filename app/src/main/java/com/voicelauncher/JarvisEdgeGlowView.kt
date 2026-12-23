@@ -5,18 +5,17 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.View
-import kotlin.math.PI
 import kotlin.math.sin
 
 /**
- * Full-screen non-blocking ambient edge glow inspired by Gemini's soft blue aura.
- * Hugs the left, right, top, and bottom edges of the phone and breathes/flares
- * in real time with voice loudness and Jarvis state.
+ * Full-screen non-touch-blocking Stark-HUD overlay backdrop:
+ * - Soft Gemini-style electric blue ambient glow along all 4 screen edges
+ * - Subtle dark blueprint grid behind the floating protocol card
+ * - Vertical HUD calibration ruler ticks along left & right edges
  */
 class JarvisEdgeGlowView @JvmOverloads constructor(
     context: Context,
@@ -24,21 +23,77 @@ class JarvisEdgeGlowView @JvmOverloads constructor(
     defStyleAttr: Int = 0
 ) : View(context, attrs, defStyleAttr) {
 
-    private var smoothLevel = 0f
-    private var targetLevel = 0f
-    private var orbState = "listening"
-    private var lastFrameMs = SystemClock.uptimeMillis()
-    private var phase = 0f
+    private var targetLevel = 0.25f
+    private var smoothLevel = 0.25f
+    private var isThinking = false
+    private var isSpeaking = false
+    private var isAnimating = false
 
-    private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val cornerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val bgPaint = Paint().apply {
+        color = Color.parseColor("#CC020912")
+        style = Paint.Style.FILL
+    }
 
-    fun updateAudio(level: Float) {
+    private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#1800D0FF")
+        strokeWidth = 1f
+        style = Paint.Style.STROKE
+    }
+
+    private val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#5500D8FF")
+        strokeWidth = 1.6f
+        strokeCap = Paint.Cap.ROUND
+    }
+
+    private val frameLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#3300D8FF")
+        strokeWidth = 1.6f
+    }
+
+    private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+
+    init {
+        isClickable = false
+        isFocusable = false
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    fun setAmplitude(level: Float) {
         targetLevel = level.coerceIn(0f, 1f)
     }
 
+    fun setLevel(level: Float) = setAmplitude(level)
+
     fun setState(state: String) {
-        orbState = state
+        val s = state.lowercase()
+        isThinking = s.contains("think") || s.contains("process")
+        isSpeaking = s.contains("speak") || s.contains("reply")
+    }
+
+    fun setMode(mode: String) = setState(mode)
+
+    fun start() {
+        if (!isAnimating) {
+            isAnimating = true
+            postInvalidateOnAnimation()
+        }
+    }
+
+    fun stop() {
+        isAnimating = false
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        start()
+    }
+
+    override fun onDetachedFromWindow() {
+        stop()
+        super.onDetachedFromWindow()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -47,104 +102,117 @@ class JarvisEdgeGlowView @JvmOverloads constructor(
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
-        val now = SystemClock.uptimeMillis()
-        val dt = ((now - lastFrameMs).coerceIn(1L, 50L)) / 1000f
-        lastFrameMs = now
+        val t = SystemClock.uptimeMillis() * 0.0022f
+        smoothLevel += (targetLevel - smoothLevel) * 0.16f
+        val pulse = 0.5f + 0.5f * sin(t * if (isThinking) 3.2f else 1.4f)
+        val energy = (0.38f + smoothLevel * 0.62f + pulse * 0.16f).coerceIn(0.25f, 1.0f)
 
-        smoothLevel += (targetLevel - smoothLevel) * (dt * 12f).coerceIn(0f, 1f)
+        // Deep tinted backdrop
+        canvas.drawRect(0f, 0f, w, h, bgPaint)
 
-        val speed = when (orbState) {
-            "thinking" -> 3.4f
-            "speaking" -> 2.4f
-            else -> 1.5f
+        // Blueprint grid
+        val gridStep = (w / 10f).coerceIn(64f, 110f)
+        var x = gridStep
+        while (x < w) {
+            canvas.drawLine(x, 0f, x, h, gridPaint)
+            x += gridStep
         }
-        phase = (phase + dt * speed) % (2f * PI.toFloat())
-
-        val breath = 0.5f + 0.5f * sin(phase)
-        val energy = if (orbState == "speaking") {
-            (0.35f + 0.35f * breath + smoothLevel * 0.3f).coerceIn(0f, 1f)
-        } else {
-            (0.18f + 0.14f * breath + smoothLevel * 0.68f).coerceIn(0f, 1f)
+        var y = gridStep
+        while (y < h) {
+            canvas.drawLine(0f, y, w, y, gridPaint)
+            y += gridStep
         }
 
-        val edgeAlpha = (95 + energy * 145).toInt().coerceIn(0, 240)
-        val midAlpha = (38 + energy * 72).toInt().coerceIn(0, 140)
+        // Subtle inner side rails
+        val railInset = w * 0.045f
+        canvas.drawLine(railInset, h * 0.07f, railInset, h * 0.93f, frameLinePaint)
+        canvas.drawLine(w - railInset, h * 0.07f, w - railInset, h * 0.93f, frameLinePaint)
 
-        // Blend electric cyan -> vibrant blue -> deep royal blue smoothly
-        val cyanShift = 0.5f + 0.5f * sin(phase * 0.7f)
-        val primaryEdge = Color.argb(
-            edgeAlpha,
-            (0 + cyanShift * 42).toInt(),
-            (150 + cyanShift * 72).toInt(),
-            255
-        )
-        val midGlow = Color.argb(
-            midAlpha,
-            (18 + (1f - cyanShift) * 45).toInt(),
-            (95 + cyanShift * 65).toInt(),
-            255
-        )
-        val sideThickness = (w * (0.09f + energy * 0.085f)).coerceAtLeast(36f)
-        val topThickness = (h * (0.045f + energy * 0.04f)).coerceAtLeast(28f)
-        val bottomThickness = (h * (0.12f + energy * 0.09f)).coerceAtLeast(90f)
+        // Left & right calibration ruler tick blocks
+        drawRulerBand(canvas, railInset, h * 0.22f, h * 0.44f, isLeft = true)
+        drawRulerBand(canvas, w - railInset, h * 0.20f, h * 0.46f, isLeft = false)
+        drawRulerBand(canvas, railInset, h * 0.60f, h * 0.78f, isLeft = true)
+        drawRulerBand(canvas, w - railInset, h * 0.62f, h * 0.80f, isLeft = false)
+
+        // Edge glow colors (subtle tint shift when thinking/speaking)
+        val baseRgb = when {
+            isSpeaking -> intArrayOf(56, 226, 255)
+            isThinking -> intArrayOf(96, 165, 250)
+            else -> intArrayOf(0, 195, 255)
+        }
+        val strongAlpha = (155 * energy).toInt().coerceIn(45, 195)
+        val softAlpha = (65 * energy).toInt().coerceIn(20, 90)
+        val cStrong = Color.argb(strongAlpha, baseRgb[0], baseRgb[1], baseRgb[2])
+        val cSoft = Color.argb(softAlpha, baseRgb[0], baseRgb[1], baseRgb[2])
+
+        val sideBand = (w * 0.20f) * (0.85f + energy * 0.35f)
+        val tbBand = (h * 0.14f) * (0.85f + energy * 0.35f)
 
         // Left edge glow
         edgePaint.shader = LinearGradient(
-            0f, 0f, sideThickness, 0f,
-            intArrayOf(primaryEdge, midGlow, Color.TRANSPARENT),
-            floatArrayOf(0f, 0.38f, 1f),
+            0f, 0f, sideBand, 0f,
+            intArrayOf(cStrong, cSoft, Color.TRANSPARENT),
+            floatArrayOf(0f, 0.36f, 1f),
             Shader.TileMode.CLAMP
         )
-        canvas.drawRect(0f, 0f, sideThickness, h, edgePaint)
+        canvas.drawRect(0f, 0f, sideBand, h, edgePaint)
 
         // Right edge glow
         edgePaint.shader = LinearGradient(
-            w, 0f, w - sideThickness, 0f,
-            intArrayOf(primaryEdge, midGlow, Color.TRANSPARENT),
+            w, 0f, w - sideBand, 0f,
+            intArrayOf(cStrong, cSoft, Color.TRANSPARENT),
+            floatArrayOf(0f, 0.36f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(w - sideBand, 0f, w, h, edgePaint)
+
+        // Top edge glow
+        edgePaint.shader = LinearGradient(
+            0f, 0f, 0f, tbBand,
+            intArrayOf(cStrong, cSoft, Color.TRANSPARENT),
+            floatArrayOf(0f, 0.35f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w, tbBand, edgePaint)
+
+        // Bottom edge glow (slightly stronger for Gemini-like bottom aura)
+        val bottomBand = tbBand * 1.25f
+        edgePaint.shader = LinearGradient(
+            0f, h, 0f, h - bottomBand,
+            intArrayOf(cStrong, cSoft, Color.TRANSPARENT),
             floatArrayOf(0f, 0.38f, 1f),
             Shader.TileMode.CLAMP
         )
-        canvas.drawRect(w - sideThickness, 0f, w, h, edgePaint)
+        canvas.drawRect(0f, h - bottomBand, w, h, edgePaint)
 
-        // Top subtle glow
-        edgePaint.shader = LinearGradient(
-            0f, 0f, 0f, topThickness,
-            intArrayOf(midGlow, Color.TRANSPARENT),
-            floatArrayOf(0f, 1f),
-            Shader.TileMode.CLAMP
-        )
-        canvas.drawRect(0f, 0f, w, topThickness, edgePaint)
+        edgePaint.shader = null
 
-        // Bottom lush Gemini-style rising glow
-        val bottomAccent = Color.argb(
-            (edgeAlpha * 0.95f).toInt().coerceIn(0, 255),
-            (65 + cyanShift * 55).toInt(),
-            (195 + cyanShift * 55).toInt(),
-            255
-        )
-        edgePaint.shader = LinearGradient(
-            0f, h, 0f, h - bottomThickness,
-            intArrayOf(bottomAccent, primaryEdge, midGlow, Color.TRANSPARENT),
-            floatArrayOf(0f, 0.16f, 0.48f, 1f),
-            Shader.TileMode.CLAMP
-        )
-        canvas.drawRect(0f, h - bottomThickness, w, h, edgePaint)
+        if (isAnimating) {
+            postInvalidateOnAnimation()
+        }
+    }
 
-        // Sweeping corner aura hotspots for that alive liquid-glass look
-        val swayX = w * (0.25f + 0.5f * (0.5f + 0.5f * sin(phase * 0.85f)))
-        val spotRadius = w * (0.55f + energy * 0.25f)
-        cornerPaint.shader = RadialGradient(
-            swayX, h, spotRadius,
-            intArrayOf(
-                Color.argb((70 + energy * 95).toInt().coerceIn(0, 200), 100, 225, 255),
-                Color.argb((30 + energy * 55).toInt().coerceIn(0, 120), 0, 120, 255),
-                Color.TRANSPARENT
-            ),
-            floatArrayOf(0f, 0.45f, 1f),
-            Shader.TileMode.CLAMP
-        )
-        canvas.drawCircle(swayX, h, spotRadius, cornerPaint)
-
-        postInvalidateOnAnimation()
+    private fun drawRulerBand(
+        canvas: Canvas,
+        railX: Float,
+        startY: Float,
+        endY: Float,
+        isLeft: Boolean
+    ) {
+        val dir = if (isLeft) 1f else -1f
+        val step = 12f
+        var y = startY
+        var i = 0
+        while (y <= endY) {
+            val len = when {
+                i % 5 == 0 -> 26f
+                i % 2 == 0 -> 15f
+                else -> 8f
+            }
+            tickPaint.alpha = if (i % 5 == 0) 130 else 72
+            canvas.drawLine(railX, y, railX + dir * len, y, tickPaint)
+            y += step
+            i++
+        }
     }
 }
