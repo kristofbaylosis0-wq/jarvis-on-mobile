@@ -1,8 +1,8 @@
-# Jarvis on Mobile
+# Jarvis on Mobile (Android Only)
 
-A Kotlin + Rust Android voice assistant with offline speech recognition, optional AI tool calling, Accessibility automation, and optional Shizuku app control.
+A Kotlin + Rust **Android-only** voice assistant with offline speech recognition, optional AI tool calling, Accessibility automation, and optional Shizuku app control.
 
-> **Experimental preview.** This project is not yet a security-audited or stable release. Review permissions and data handling before installing.
+> **Experimental preview — Android only.** Jarvis supports Android devices only (no Windows, Linux, macOS, or iOS builds). This project is not yet a security-audited or stable release. Review permissions and data handling before installing.
 
 ## Features
 - Offline Vosk wake-word detection and sherpa-onnx Whisper command transcription.
@@ -12,11 +12,12 @@ A Kotlin + Rust Android voice assistant with offline speech recognition, optiona
 - Optional Shizuku force-stop support.
 - Custom HUD and Android text-to-speech.
 
-## Compatibility
-- Minimum Android: 8.0 (API 26).
-- Target SDK: 36; compile SDK: 37.
-- Native ABIs: arm64-v8a and armeabi-v7a.
-- Background microphone behavior depends on Android version and device vendor restrictions.
+## Compatibility (Android Only)
+- **Platform:** Android only (Windows, Linux, macOS, and iOS are not supported).
+- **Minimum Android:** Android 8.0 (API 26).
+- **Target SDK:** 36; **compile SDK:** 37.
+- **Native ABIs:** `arm64-v8a` and `armeabi-v7a`.
+- Background microphone behavior and battery restrictions vary across Android versions and device manufacturers.
 
 ## Security and privacy
 - **Microphone:** When voice listening is active, audio is captured for local wake-word detection and command transcription. Android may show microphone privacy indicators and a foreground-service notification. Quiet operation does not mean the microphone is inactive.
@@ -30,8 +31,8 @@ A Kotlin + Rust Android voice assistant with offline speech recognition, optiona
 You can stop listening in Jarvis, disable Accessibility in Android Settings, revoke Shizuku permission in Shizuku, or clear app data. Do not send passwords, payment information, private messages, or other sensitive data to an AI endpoint.
 
 ## Setup
-1. Install a trusted debug APK from GitHub Actions.
-2. Open Jarvis and visit Setup.
+1. Install a trusted Android debug APK from GitHub Actions.
+2. Open Jarvis and visit **Setup**.
 3. Download the offline Vosk and Whisper models.
 4. Optionally configure an OpenAI-compatible endpoint, model, and API key. Use HTTPS for remote providers; localhost HTTP is supported for local development.
 5. Grant microphone and notification permissions when prompted.
@@ -56,6 +57,7 @@ GitHub Actions builds a debug APK on pushes and pull requests to `main`, and on 
 - `.github/workflows/` — CI build workflow.
 
 ## Known limitations
+- Android only; no desktop or iOS support.
 - Experimental; not audited for security or broad device compatibility.
 - Chat history is in-memory and is not durable across process restarts.
 - Accessibility automation depends on target-app UI structure.
