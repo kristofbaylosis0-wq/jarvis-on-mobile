@@ -7,21 +7,22 @@ import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig
 import java.io.File
 
-/** Offline Whisper medium.en. Only used for the command spoken after the wake word. */
+/** Offline Whisper medium (English-only or multilingual). Used only after the wake word. */
 class WhisperTranscriber(context: Context) {
     private val recognizer: OfflineRecognizer
 
     init {
-        val dir = ModelManager.getWhisperDir(context)
+        val variant = ModelManager.getSelectedVariant(context)
+        val dir = ModelManager.getWhisperDir(context, variant)
         val config = OfflineRecognizerConfig(
             modelConfig = OfflineModelConfig(
                 whisper = OfflineWhisperModelConfig(
-                    encoder = File(dir, "medium.en-encoder.int8.onnx").absolutePath,
-                    decoder = File(dir, "medium.en-decoder.int8.onnx").absolutePath,
-                    language = "en",
+                    encoder = File(dir, "${variant.prefix}-encoder.int8.onnx").absolutePath,
+                    decoder = File(dir, "${variant.prefix}-decoder.int8.onnx").absolutePath,
+                    language = variant.language,
                     task = "transcribe"
                 ),
-                tokens = File(dir, "medium.en-tokens.txt").absolutePath,
+                tokens = File(dir, "${variant.prefix}-tokens.txt").absolutePath,
                 numThreads = 2,
                 modelType = "whisper"
             )

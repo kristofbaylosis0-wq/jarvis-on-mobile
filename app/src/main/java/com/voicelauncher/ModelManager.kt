@@ -15,25 +15,63 @@ object ModelManager {
     private const val MODEL_URL =
         "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
 
-    fun getModelDir(context: Context): File = File(context.filesDir, "vosk-model")
+    enum class WhisperVariant(
+        val id: String,
+        val label: String,
+        val repoUrl: String,
+        val folderName: String,
+        val prefix: String,
+        val language: String
+    ) {
+        EN(
+            id = "en",
+            label = "English-only (medium.en)",
+            repoUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-medium.en/resolve/main/",
+            folderName = "whisper-medium-en",
+            prefix = "medium.en",
+            language = "en"
+        ),
+        MULTI(
+            id = "multi",
+            label = "Multilingual (medium)",
+            repoUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-medium/resolve/main/",
+            folderName = "whisper-medium",
+            prefix = "medium",
+            language = ""
+        );
 
-    private const val WHISPER_URL =
-        "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-medium.en/resolve/main/"
-    private val WHISPER_FILES = listOf(
-        "medium.en-encoder.int8.onnx",
-        "medium.en-decoder.int8.onnx",
-        "medium.en-tokens.txt"
-    )
+        val files: List<String>
+            get() = listOf(
+                "$prefix-encoder.int8.onnx",
+                "$prefix-decoder.int8.onnx",
+                "$prefix-tokens.txt"
+            )
+
+        companion object {
+            fun fromId(id: String?): WhisperVariant =
+                entries.firstOrNull { it.id == id } ?: EN
+        }
+    }
 
     private const val PIPER_ASSET_DIR = "piper-en-gb-alan-medium"
     const val PIPER_MODEL_FILE = "en_GB-alan-medium.onnx"
 
-    fun getWhisperDir(context: Context): File = File(context.filesDir, "whisper-medium-en")
+    fun getModelDir(context: Context): File = File(context.filesDir, "vosk-model")
+
+    fun getSelectedVariant(context: Context): WhisperVariant =
+        WhisperVariant.fromId(Prefs.getWhisperVariantId(context))
+
+    fun getWhisperDir(
+        context: Context,
+        variant: WhisperVariant = getSelectedVariant(context)
+    ): File = File(context.filesDir, variant.folderName)
 
     fun getPiperDir(context: Context): File = File(context.filesDir, PIPER_ASSET_DIR)
 
-    private fun deleteOldWhisperDirs(context: Context) {
-        listOf("whisper-base-en", "whisper-small-en").forEach { name ->
+    private fun deleteOtherWhisperDirs(context: Context, keep: WhisperVariant) {
+        val obsolete = listOf("whisper-base-en", "whisper-small-en") +
+            WhisperVariant.entries.filter { it != keep }.map { it.folderName }
+        obsolete.forEach { name ->
             val oldDir = File(context.filesDir, name)
             if (oldDir.exists()) oldDir.deleteRecursively()
         }
@@ -42,6 +80,11 @@ object ModelManager {
     private fun isVoskReady(context: Context): Boolean {
         val dir = getModelDir(context)
         return dir.exists() && File(dir, "am").exists() && File(dir, "conf").exists()
+    }
+
+    fun isVariantReady(context: Context, variant: WhisperVariant): Boolean {
+        val dir = getWhisperDir(context, variant)
+        return variant.files.all { File(dir, it).exists() }
     }
 
     fun isPiperReady(context: Context): Boolean {
@@ -105,16 +148,19 @@ object ModelManager {
     }
 
     fun isModelReady(context: Context): Boolean =
-        isVoskReady(context) && WHISPER_FILES.all { File(getWhisperDir(context), it).exists() }
+        isVoskReady(context) && isVariantReady(context, getSelectedVariant(context))
 
-    private fun downloadWhisper(context: Context, onProgress: (String) -> Unit) {
-        deleteOldWhisperDirs(context)
-        val dir = getWhisperDir(context).apply { mkdirs() }
-        WHISPER_FILES.forEachIndexed { index, name ->
+    private fun downloadWhisper(
+        context: Context,
+        variant: WhisperVariant,
+        onProgress: (String) -> Unit
+    ) {
+        val dir = getWhisperDir(context, variant).apply { mkdirs() }
+        variant.files.forEachIndexed { index, name ->
             val target = File(dir, name)
             if (target.exists()) return@forEachIndexed
             val part = File(dir, "$name.part")
-            val conn = (URL(WHISPER_URL + name).openConnection() as HttpURLConnection).apply {
+            val conn = (URL(variant.repoUrl + name).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 20_000
                 readTimeout = 30_000
             }
@@ -135,7 +181,7 @@ object ModelManager {
                                 val pct = ((done * 100) / total).toInt()
                                 if (pct != lastPct && pct % 5 == 0) {
                                     lastPct = pct
-                                    onProgress("Whisper file ${index + 1}/3: $pct%")
+                                    onProgress("${variant.prefix} file ${index + 1}/3: $pct%")
                                 }
                             }
                         }
@@ -147,15 +193,21 @@ object ModelManager {
                 conn.disconnect()
             }
         }
+        Prefs.setWhisperVariantId(context, variant.id)
+        deleteOtherWhisperDirs(context, keep = variant)
     }
 
-    suspend fun downloadAndExtract(context: Context, onProgress: (String) -> Unit): Result<File> =
+    suspend fun downloadAndExtract(
+        context: Context,
+        variant: WhisperVariant = getSelectedVariant(context),
+        onProgress: (String) -> Unit
+    ): Result<File> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val modelDir = getModelDir(context)
                 if (isVoskReady(context)) {
-                    downloadWhisper(context, onProgress)
-                    onProgress("Ready (offline, zero chime)")
+                    downloadWhisper(context, variant, onProgress)
+                    onProgress("Ready (${variant.label})")
                     return@runCatching modelDir
                 }
                 val zipFile = File(context.cacheDir, "vosk-model.zip")
@@ -227,8 +279,8 @@ object ModelManager {
 
                 zipFile.delete()
                 extractDir.deleteRecursively()
-                downloadWhisper(context, onProgress)
-                onProgress("Ready (offline, zero chime)")
+                downloadWhisper(context, variant, onProgress)
+                onProgress("Ready (${variant.label})")
                 modelDir
             }
         }

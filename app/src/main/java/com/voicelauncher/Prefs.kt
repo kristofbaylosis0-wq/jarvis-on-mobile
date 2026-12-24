@@ -17,6 +17,7 @@ object Prefs {
     private const val KEY_API_KEY = "api_key"
     private const val KEY_MODEL = "model_name"
     private const val KEY_VOICE_REPLY = "voice_reply_enabled"
+    private const val KEY_WHISPER_VARIANT = "whisper_variant"
     private const val KEY_ALIAS = "jarvis_api_key_v1"
     private const val ENC_PREFIX = "enc:"
     private const val GCM_IV_LEN = 12
@@ -30,8 +31,7 @@ object Prefs {
 
     private fun secretKey(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
-        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        (store.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }\n        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         gen.init(
             KeyGenParameterSpec.Builder(
                 KEY_ALIAS,
@@ -127,4 +127,11 @@ object Prefs {
 
     fun setVoiceReplyEnabled(ctx: Context, enabled: Boolean) =
         sp(ctx).edit().putBoolean(KEY_VOICE_REPLY, enabled).apply()
+
+    fun getWhisperVariantId(ctx: Context): String =
+        sp(ctx).getString(KEY_WHISPER_VARIANT, ModelManager.WhisperVariant.EN.id)
+            ?: ModelManager.WhisperVariant.EN.id
+
+    fun setWhisperVariantId(ctx: Context, id: String) =
+        sp(ctx).edit().putString(KEY_WHISPER_VARIANT, id).apply()
 }
