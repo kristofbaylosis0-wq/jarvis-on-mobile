@@ -30,13 +30,14 @@ data class McpServerConfig(
 
 /**
  * Android Keystore AES-GCM backed storage for remote MCP servers, credentials,
- * and per-tool "Yes and always (low)" allowlist entries.
+ * OAuth 2.1 metadata/refresh tokens, and per-tool "Yes and always (low)" allowlist entries.
  */
 object McpStore {
     private const val PREFS_NAME = "jarvis_mcp_prefs"
     private const val KEY_SERVERS_JSON = "mcp_servers_v1"
     private const val KEY_ALLOWED_TOOLS = "mcp_allowed_tools_v1"
     private const val KEY_TOKEN_PREFIX = "mcp_token_v1_"
+    private const val KEY_OAUTH_PREFIX = "mcp_oauth_v1_"
     private const val KEY_ALIAS = "jarvis_mcp_creds_v1"
     private const val ENC_PREFIX = "enc:"
     private const val GCM_IV_LEN = 12
@@ -176,7 +177,10 @@ object McpStore {
         val safeId = sanitizeId(id)
         val remaining = listServers(ctx).filterNot { it.id == safeId }
         saveServers(ctx, remaining)
-        sp(ctx).edit().remove(KEY_TOKEN_PREFIX + safeId).apply()
+        sp(ctx).edit()
+            .remove(KEY_TOKEN_PREFIX + safeId)
+            .remove(KEY_OAUTH_PREFIX + safeId)
+            .apply()
         val allowed = listAlwaysAllowedTools(ctx).filterNot { it.startsWith("mcp__${safeId}__") }.toSet()
         sp(ctx).edit().putStringSet(KEY_ALLOWED_TOOLS, allowed).apply()
     }
@@ -206,6 +210,69 @@ object McpStore {
     @Synchronized
     fun clearAllAlwaysAllowedTools(ctx: Context) {
         sp(ctx).edit().remove(KEY_ALLOWED_TOOLS).apply()
+    }
+
+    // --- Keystore AES-GCM OAuth 2.1 metadata persistence ---
+
+    @Synchronized
+    fun saveOAuthMetadata(ctx: Context, id: String, tokenSet: McpOAuthManager.OAuthTokenSet) {
+        val safeId = sanitizeId(id)
+        val json = JSONObject()
+            .put("accessToken", tokenSet.accessToken)
+            .put("refreshToken", tokenSet.refreshToken ?: "")
+            .put("expiresAtMs", tokenSet.expiresAtMs ?: -1L)
+            .put("scope", tokenSet.scope ?: "")
+            .put("clientId", tokenSet.clientId)
+            .put("tokenEndpoint", tokenSet.tokenEndpoint)
+            .put("issuer", tokenSet.issuer)
+            .toString()
+
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        val packed = cipher.iv + cipher.doFinal(json.toByteArray(Charsets.UTF_8))
+        sp(ctx).edit()
+            .putString(KEY_OAUTH_PREFIX + safeId, ENC_PREFIX + Base64.encodeToString(packed, Base64.NO_WRAP))
+            .apply()
+    }
+
+    @Synchronized
+    fun getOAuthMetadata(ctx: Context, id: String): McpOAuthManager.OAuthTokenSet? {
+        val safeId = sanitizeId(id)
+        val stored = sp(ctx).getString(KEY_OAUTH_PREFIX + safeId, "").orEmpty()
+        if (!stored.startsWith(ENC_PREFIX)) return null
+        return try {
+            val bytes = Base64.decode(stored.removePrefix(ENC_PREFIX), Base64.NO_WRAP)
+            if (bytes.size <= GCM_IV_LEN) {
+                sp(ctx).edit().remove(KEY_OAUTH_PREFIX + safeId).apply()
+                return null
+            }
+            val iv = bytes.copyOfRange(0, GCM_IV_LEN)
+            val encrypted = bytes.copyOfRange(GCM_IV_LEN, bytes.size)
+            val plain = Cipher.getInstance(TRANSFORMATION).run {
+                init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, iv))
+                String(doFinal(encrypted), Charsets.UTF_8)
+            }
+            val j = JSONObject(plain)
+            McpOAuthManager.OAuthTokenSet(
+                accessToken = j.getString("accessToken"),
+                refreshToken = j.optString("refreshToken").takeIf { it.isNotBlank() },
+                expiresAtMs = j.optLong("expiresAtMs", -1L).takeIf { it > 0L },
+                scope = j.optString("scope").takeIf { it.isNotBlank() },
+                clientId = j.getString("clientId"),
+                tokenEndpoint = j.getString("tokenEndpoint"),
+                issuer = j.getString("issuer")
+            )
+        } catch (_: AEADBadTagException) {
+            sp(ctx).edit().remove(KEY_OAUTH_PREFIX + safeId).apply()
+            null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    @Synchronized
+    fun clearOAuthMetadata(ctx: Context, id: String) {
+        sp(ctx).edit().remove(KEY_OAUTH_PREFIX + sanitizeId(id)).apply()
     }
 
     @Synchronized

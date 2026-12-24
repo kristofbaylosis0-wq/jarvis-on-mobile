@@ -264,6 +264,29 @@ class MainActivity : AppCompatActivity() {
         Shizuku.addRequestPermissionResultListener(shizukuPermListener)
         observeFlows()
         refreshStatuses()
+        handleOAuthCallbackIfPresent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleOAuthCallbackIfPresent(intent)
+    }
+
+    private fun handleOAuthCallbackIfPresent(intent: Intent?) {
+        val uri = intent?.data ?: return
+        if (uri.scheme == "jarvismobile" && uri.host == "oauth" && uri.path == "/callback") {
+            lifecycleScope.launch {
+                McpOAuthManager.handleRedirectIntent(this@MainActivity, intent)
+                    .onSuccess { (serverId, _) ->
+                        Toast.makeText(this@MainActivity, "OAuth connected for $serverId", Toast.LENGTH_SHORT).show()
+                        renderMcpSection()
+                    }
+                    .onFailure { err ->
+                        Toast.makeText(this@MainActivity, err.message ?: "OAuth failed", Toast.LENGTH_LONG).show()
+                    }
+            }
+        }
     }
 
     private fun applyHudStyling() {
@@ -510,8 +533,7 @@ class MainActivity : AppCompatActivity() {
 
             if (item.status != DeviceCapabilities.Status.UNAVAILABLE) {
                 val btnLabel = when (item.id) {
-                    "shizuku" -> "Grant"
-                    "mic", "notifications" -> "Grant"
+                    "shizuku", "mic", "notifications" -> "Grant"
                     else -> "Settings"
                 }
                 val btn = TextView(this).apply {
@@ -637,6 +659,32 @@ class MainActivity : AppCompatActivity() {
                 }
             )
             row.addView(info, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+            row.addView(
+                TextView(this).apply {
+                    text = "OAuth"
+                    setTextColor(Color.parseColor("#5CEEFF"))
+                    textSize = 10.5f
+                    gravity = Gravity.CENTER
+                    background = HudButtonDrawable(cornerCutPx = 6f * d, primary = false)
+                    setPadding(dp(8), dp(4), dp(8), dp(4))
+                    setOnClickListener {
+                        lifecycleScope.launch {
+                            McpOAuthManager.beginAuthorization(this@MainActivity, s)
+                                .onFailure { err ->
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        err.message ?: "OAuth setup failed",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                        }
+                    }
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(28)).apply {
+                    leftMargin = dp(6)
+                }
+            )
 
             row.addView(
                 TextView(this).apply {
