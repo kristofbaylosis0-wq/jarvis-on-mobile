@@ -23,7 +23,7 @@ class JarvisAccessibilityService : AccessibilityService() {
             private set
     }
 
-    private val nodeMap = HashMap<Int, AccessibilityNodeInfo>()
+    private var snapshotNodeCount = 0
 
     @Volatile
     var lastEventTimeMs: Long = 0L
@@ -41,7 +41,7 @@ class JarvisAccessibilityService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onDestroy() {
-        nodeMap.clear()
+        snapshotNodeCount = 0
         instance = null
         super.onDestroy()
     }
@@ -61,7 +61,6 @@ class JarvisAccessibilityService : AccessibilityService() {
 
             if (text.isNotEmpty() || desc.isNotEmpty() || clickable || editable) {
                 val id = nextId++
-                nodeMap[id] = node
                 val obj = JSONObject()
                     .put("id", id)
                     .put("class", node.className?.toString()?.substringAfterLast('.') ?: "")
@@ -78,28 +77,45 @@ class JarvisAccessibilityService : AccessibilityService() {
         }
 
         walk(root)
+        snapshotNodeCount = nextId - 1
         return JSONObject()
             .put("package", root.packageName?.toString().orEmpty())
             .put("nodes", array)
             .toString()
     }
 
-    fun clickNode(id: Int): Boolean {
-        var target = nodeMap[id] ?: return false
-        var steps = 0
-        while (!target.isClickable && target.parent != null && steps < 4) {
-            target = target.parent
-            steps++
+    private fun findSnapshotNode(id: Int): AccessibilityNodeInfo? {
+        if (id !in 1..snapshotNodeCount) return null
+        val root = rootInActiveWindow ?: return null
+        var next = 1
+        fun walk(n: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+            if (n == null) return null
+            val shown = n.text?.toString()?.trim().orEmpty().isNotEmpty() || n.contentDescription?.toString()?.trim().orEmpty().isNotEmpty() || n.isClickable || n.isEditable
+            if (shown && next++ == id) return AccessibilityNodeInfo.obtain(n)
+            for (i in 0 until n.childCount) walk(n.getChild(i))?.let { return it }
+            return null
         }
-        return target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        return walk(root)
+    }
+
+    fun clickNode(id: Int): Boolean {
+        val target = findSnapshotNode(id) ?: return false
+        var current: AccessibilityNodeInfo? = target
+        return try {
+            var depth = 0
+            while (current != null && !current.isClickable && current.parent != null && depth++ < 4) {
+                val parent = current.parent
+                current.recycle()
+                current = parent
+            }
+            current?.performAction(AccessibilityNodeInfo.ACTION_CLICK) ?: false
+        } finally { current?.recycle(); if (current !== target) target.recycle() }
     }
 
     fun typeText(id: Int, text: String): Boolean {
-        val target = nodeMap[id] ?: return false
-        val args = Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-        }
-        return target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        val target = findSnapshotNode(id) ?: return false
+        val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
+        return try { target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) } finally { target.recycle() }
     }
 
     fun submit(): Boolean {
