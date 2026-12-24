@@ -123,13 +123,18 @@ object DeviceCapabilities {
                 detail = "Optional & not installed (used only for force-stop)"
             )
         }
-        val ready = runCatching { ShizukuHelper.isReady() }.getOrDefault(false)
+        val alive = runCatching { ShizukuHelper.isBinderAlive() }.getOrDefault(false)
+        val granted = alive && runCatching { ShizukuHelper.hasPermission() }.getOrDefault(false)
         return CapabilityItem(
             id = "shizuku",
             title = "Shizuku",
             required = false,
-            status = if (ready) Status.READY else Status.ACTION_NEEDED,
-            detail = if (ready) "Ready (optional force-stop)" else "Start Shizuku and grant permission"
+            status = if (granted) Status.READY else Status.ACTION_NEEDED,
+            detail = when {
+                !alive -> "Installed, not running (start Shizuku first)"
+                !granted -> "Running — tap Grant for optional force-stop"
+                else -> "Ready (optional force-stop)"
+            }
         )
     }
 
