@@ -28,7 +28,8 @@ object ShizukuHelper {
         }
     }
 
-    fun runShell(command: String): Pair<Int, String> {
+    // Intentionally private: arbitrary shell execution must never be exposed to model tool calls.
+    private fun runShell(command: String): Pair<Int, String> {
         if (!hasPermission()) return -1 to "Shizuku permission not granted"
         return try {
             val method = Shizuku::class.java.getDeclaredMethod(
