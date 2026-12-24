@@ -132,7 +132,6 @@ class VoiceWakeService : Service() {
                 val preRoll = ArrayDeque<ByteArray>() // last 2 s, so "Jarvis open…" is not cut
                 val command = ArrayList<ByteArray>()
                 var noise = 0.003f
-                var peak = 0.1f
                 var capturing = false
                 var retried = false
                 var heardSpeech = false
@@ -155,7 +154,7 @@ class VoiceWakeService : Service() {
                     }
 
                     val chunk = buf.copyOf(read)
-                    val (rms, chunkPeak) = loudness(chunk)
+                    val (rms, _) = loudness(chunk)
 
                     if (!capturing) {
                         val current = Prefs.getWakeWord(this).lowercase()
@@ -168,12 +167,10 @@ class VoiceWakeService : Service() {
                         preRoll.addLast(chunk)
                         if (preRoll.size > 20) preRoll.removeFirst()
                         if (rms < noise * 3f) noise = noise * 0.95f + rms * 0.05f
-                        peak = maxOf(chunkPeak, peak * 0.97f)
 
-                        // Boost a quiet voice before the wake word check
-                        val boosted = amplify(chunk, (0.5f / maxOf(peak, 0.01f)).coerceIn(1f, 6f))
+                        // Raw audio for wake word detection (no mic boost to avoid false triggers)
                         val r = rec ?: continue
-                        val heard = if (r.acceptWaveForm(boosted, boosted.size)) {
+                        val heard = if (r.acceptWaveForm(chunk, chunk.size)) {
                             extractField(r.result, "text")
                         } else {
                             extractField(r.partialResult, "partial")
@@ -210,18 +207,33 @@ class VoiceWakeService : Service() {
                     JarvisOverlayService.update(this, status = "Understanding…")
                     val text = whisper.transcribe(toFloats(command), SAMPLE_RATE)
                     command.clear()
-                    val cmd = stripWakeWord(text, wakeWord)
 
-                    if (cmd.isBlank() && !retried) {
-                        // Only the wake word so far: give one more chance to speak
-                        retried = true
-                        heardSpeech = false
-                        total = 0
-                        silent = 0
-                        JarvisOverlayService.update(this, status = "Listening")
+                    if (!retried) {
+                        // Confirm with Whisper that the wake word (or close spelling) was actually said
+                        val confirmed = confirmAndStripWakeWord(text, wakeWord)
+                        if (confirmed == null) {
+                            capturing = false
+                            ChatStore.setOrbState("idle")
+                            JarvisOverlayService.scheduleHide(this, 800L)
+                            showIdle(wakeWord)
+                            continue
+                        }
+                        if (confirmed.isBlank()) {
+                            // Only the wake word so far: give one more chance without requiring it again
+                            retried = true
+                            heardSpeech = false
+                            total = 0
+                            silent = 0
+                            JarvisOverlayService.update(this, status = "Listening")
+                            continue
+                        }
+                        capturing = false
+                        runCommand(confirmed)
                         continue
                     }
 
+                    // Follow-up command after wake word was already confirmed
+                    val cmd = stripWakeWord(text, wakeWord)
                     capturing = false
                     if (cmd.isBlank()) {
                         ChatStore.setOrbState("idle")
@@ -270,14 +282,66 @@ class VoiceWakeService : Service() {
         }
     }
 
-    private fun stripWakeWord(text: String, wakeWord: String): String {
-        val norm = text.lowercase().replace(Regex("[,.!?\"]"), " ").replace(Regex("\\s+"), " ").trim()
-        val cmd = if (norm.contains(wakeWord)) {
-            norm.substringAfter(wakeWord).trim().ifBlank { norm.substringBefore(wakeWord).trim() }
+    /**
+     * Verifies Whisper actually heard [wakeWord] (or a close spelling).
+     * Returns null if not heard, "" if only the wake word was heard, or the remaining command.
+     */
+    private fun confirmAndStripWakeWord(text: String, wakeWord: String): String? {
+        val norm = text.lowercase()
+            .replace(Regex("[,.!?\"']"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (norm.isEmpty()) return null
+        val words = norm.split(" ")
+        val idx = words.indexOfFirst { matchesWakeWord(it, wakeWord) }
+        if (idx == -1) return null
+
+        val after = words.subList(idx + 1, words.size).joinToString(" ").trim()
+        val beforeTokens = if (idx > 0 && words[idx - 1] in listOf("hey", "hi", "ok", "okay")) {
+            words.subList(0, idx - 1)
         } else {
-            norm.replaceFirst(Regex("^(hey|hi|ok|okay) \\S+ ?"), "")
+            words.subList(0, idx)
         }
+        val before = beforeTokens.joinToString(" ").trim()
+        val cmd = after.ifBlank { before }
         return if (cmd in listOf("hey", "hi", "ok", "okay")) "" else cmd
+    }
+
+    private fun stripWakeWord(text: String, wakeWord: String): String {
+        val confirmed = confirmAndStripWakeWord(text, wakeWord)
+        if (confirmed != null) return confirmed
+        val norm = text.lowercase()
+            .replace(Regex("[,.!?\"']"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return if (norm in listOf("hey", "hi", "ok", "okay")) "" else norm
+    }
+
+    private fun matchesWakeWord(token: String, wakeWord: String): Boolean {
+        if (token == wakeWord) return true
+        if (wakeWord == "jarvis" && token in setOf(
+                "jarves", "jarvus", "jervis", "jarviz", "jarviss",
+                "jarvas", "jervus", "garvis", "javis", "charvis", "harvis"
+            )
+        ) return true
+        val maxDist = if (wakeWord.length >= 6) 2 else 1
+        return token.length >= maxOf(3, wakeWord.length - 2) &&
+            editDistance(token, wakeWord) <= maxDist
+    }
+
+    private fun editDistance(a: String, b: String): Int {
+        val dp = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            var prev = dp[0]
+            dp[0] = i
+            for (j in 1..b.length) {
+                val temp = dp[j]
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                dp[j] = minOf(dp[j] + 1, dp[j - 1] + 1, prev + cost)
+                prev = temp
+            }
+        }
+        return dp[b.length]
     }
 
     private fun sampleAt(b: ByteArray, i: Int): Int =
@@ -297,24 +361,14 @@ class VoiceWakeService : Service() {
         return (sqrt(sum / n) / 32768.0).toFloat() to max / 32768f
     }
 
-    private fun amplify(b: ByteArray, gain: Float): ByteArray {
-        val out = ByteArray(b.size)
-        for (i in 0 until b.size / 2) {
-            val s = (sampleAt(b, i) * gain).toInt().coerceIn(-32768, 32767)
-            out[i * 2] = s.toByte()
-            out[i * 2 + 1] = (s shr 8).toByte()
-        }
-        return out
-    }
-
-    /** Joins the chunks and raises a quiet command to a normal level. */
+    /** Joins the chunks and gently normalizes a quiet command (capped at 2x). */
     private fun toFloats(chunks: List<ByteArray>): FloatArray {
         val out = FloatArray(chunks.sumOf { it.size / 2 })
         var n = 0
         for (c in chunks) for (i in 0 until c.size / 2) out[n++] = sampleAt(c, i) / 32768f
         var max = 0.01f
         for (v in out) max = maxOf(max, abs(v))
-        val gain = (0.9f / max).coerceIn(1f, 10f)
+        val gain = (0.9f / max).coerceIn(1f, 2f)
         for (i in out.indices) out[i] *= gain
         return out
     }
