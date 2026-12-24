@@ -29,11 +29,11 @@ import kotlin.math.abs
 import kotlin.math.sin
 
 /**
- * HUD v2 listening overlay matching the refined cyan + amber 'J' reactor mockup:
+ * HUD v2.1 listening overlay closely matching the cyan + amber 'J' reactor mockup:
  * - Full-screen ambient blue edge glow + blueprint grid + side rulers (JarvisEdgeGlowView)
- * - Floating notched chamfered protocol card with amber side rails & slanted header bars
- * - Centerpiece arc-reactor orb with glowing neon 'J' + tilted orbital ellipse
- * - Centered tapered audio-reactive equalizer bar strip above "Listening..." / "Tap to dismiss"
+ * - Floating stepped double-bevel protocol card with amber side rails & slanted header bars
+ * - Centerpiece arc-reactor orb with sharp angular neon 'J' + tilted orbital ellipse
+ * - Taller, denser glowing centered equalizer bar strip above "Listening..." / "Tap to dismiss"
  * - Bottom glowing pill displaying live heard transcript (tap to jump to Chat)
  */
 class JarvisOverlayService : Service() {
@@ -76,7 +76,7 @@ class JarvisOverlayService : Service() {
                 showOverlay()
                 val status = intent?.getStringExtra(EXTRA_STATUS) ?: "Listening..."
                 val transcript = intent?.getStringExtra(EXTRA_TRANSCRIPT)
-                val level = intent?.getFloatExtra(EXTRA_LEVEL, 0.28f) ?: 0.28f
+                val level = intent?.getFloatExtra(EXTRA_LEVEL, 0.34f) ?: 0.34f
                 val autoHideMs = intent?.getLongExtra(EXTRA_AUTO_HIDE_MS, 0L) ?: 0L
                 applyUpdates(status, transcript, level, autoHideMs)
             }
@@ -153,7 +153,6 @@ class JarvisOverlayService : Service() {
 
         val root = FrameLayout(this)
 
-        // 1. Full-screen ambient blue edge glow + blueprint grid + side rulers
         val edgeGlow = JarvisEdgeGlowView(this)
         root.addView(
             edgeGlow,
@@ -163,19 +162,18 @@ class JarvisOverlayService : Service() {
             )
         )
 
-        // 2. Centered floating HUD v2 protocol card
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = ProtocolCardDrawable(dp(26).toFloat())
-            setPadding(dp(24), dp(22), dp(24), dp(26))
+            background = ProtocolCardDrawable(dp(28).toFloat())
+            setPadding(dp(22), dp(22), dp(22), dp(26))
             setOnClickListener { removeOverlay() }
         }
 
         val header = TextView(this).apply {
             text = "JARVIS • LISTENING"
-            setTextColor(Color.parseColor("#6CF0FF"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(Color.parseColor("#7AF4FF"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             letterSpacing = 0.14f
             gravity = Gravity.CENTER
@@ -188,19 +186,18 @@ class JarvisOverlayService : Service() {
             showJEmblem = true
             setOnClickListener { removeOverlay() }
         }
-        val orbParams = LinearLayout.LayoutParams(dp(250), dp(250)).apply {
-            topMargin = dp(8)
+        val orbParams = LinearLayout.LayoutParams(dp(264), dp(264)).apply {
+            topMargin = dp(4)
         }
         card.addView(orb, orbParams)
 
-        // Tapered centered equalizer bar strip (mirrors mockup)
         val eq = CenterEqualizerView(this)
         val eqParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
-            dp(40)
+            dp(54)
         ).apply {
-            leftMargin = dp(8)
-            rightMargin = dp(8)
+            leftMargin = dp(4)
+            rightMargin = dp(4)
             bottomMargin = dp(8)
         }
         card.addView(eq, eqParams)
@@ -208,7 +205,7 @@ class JarvisOverlayService : Service() {
         val statusTv = TextView(this).apply {
             text = "Listening..."
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             gravity = Gravity.CENTER
         }
@@ -216,23 +213,22 @@ class JarvisOverlayService : Service() {
 
         val subTv = TextView(this).apply {
             text = "Tap to dismiss"
-            setTextColor(Color.parseColor("#85A8C0"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(Color.parseColor("#8AB0C8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             gravity = Gravity.CENTER
             setPadding(0, dp(4), 0, 0)
         }
         card.addView(subTv)
 
         val cardParams = FrameLayout.LayoutParams(
-            (resources.displayMetrics.widthPixels * 0.88f).toInt(),
+            (resources.displayMetrics.widthPixels * 0.90f).toInt(),
             FrameLayout.LayoutParams.WRAP_CONTENT
         ).apply {
             gravity = Gravity.CENTER
-            bottomMargin = dp(20)
+            bottomMargin = dp(18)
         }
         root.addView(card, cardParams)
 
-        // 3. Bottom glowing capsule pill (live transcript; tap opens Chat)
         val pill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -241,10 +237,10 @@ class JarvisOverlayService : Service() {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(20).toFloat()
                 colors = intArrayOf(
-                    Color.parseColor("#E6061626"),
-                    Color.parseColor("#E60C2338")
+                    Color.parseColor("#EE041220"),
+                    Color.parseColor("#EE0A2236")
                 )
-                setStroke(dp(1.8f), Color.parseColor("#AA00E5FF"))
+                setStroke(dp(1.8f), Color.parseColor("#CC00E5FF"))
             }
             setOnClickListener {
                 removeOverlay()
@@ -334,16 +330,25 @@ class JarvisOverlayService : Service() {
         ).toInt()
 
     /**
-     * Full-width centered cyan equalizer strip peaking in the middle (mirrors HUD v2 mockup).
+     * Full-width taller & denser centered cyan equalizer strip matching HUD v2.1 mockup.
      */
     private class CenterEqualizerView(context: Context) : View(context) {
-        private var targetLevel = 0.30f
-        private var smoothLevel = 0.30f
+        private var targetLevel = 0.42f
+        private var smoothLevel = 0.42f
         private var running = true
-        private val barCount = 37
+        private val barCount = 41
+
+        private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            strokeCap = Paint.Cap.ROUND
+            color = Color.parseColor("#3800E5FF")
+        }
 
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             strokeCap = Paint.Cap.ROUND
+        }
+
+        private val baselinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            strokeWidth = 1.6f
         }
 
         fun setLevel(level: Float) {
@@ -360,27 +365,48 @@ class JarvisOverlayService : Service() {
             val h = height.toFloat()
             if (w <= 0f || h <= 0f) return
 
-            val baseLineY = h * 0.86f
-            val maxBarH = h * 0.78f
+            val baseLineY = h * 0.90f
+            val maxBarH = h * 0.84f
             val t = SystemClock.uptimeMillis() * 0.006f
             smoothLevel += (targetLevel - smoothLevel) * 0.2f
 
-            val step = w / barCount
-            paint.strokeWidth = (step * 0.44f).coerceIn(2.2f, 5f)
-            paint.shader = LinearGradient(
-                0f, baseLineY - maxBarH, 0f, baseLineY,
-                intArrayOf(Color.parseColor("#FFB5F9FF"), Color.parseColor("#FF00B8FF")),
+            baselinePaint.shader = LinearGradient(
+                0f, baseLineY, w, baseLineY,
+                intArrayOf(
+                    Color.TRANSPARENT,
+                    Color.parseColor("#7700E5FF"),
+                    Color.TRANSPARENT
+                ),
                 null,
                 Shader.TileMode.CLAMP
             )
+            canvas.drawLine(0f, baseLineY, w, baseLineY, baselinePaint)
 
+            val step = w / barCount
+            val barW = (step * 0.48f).coerceIn(2.6f, 5.5f)
+            glowPaint.strokeWidth = barW * 2.1f
+            paint.strokeWidth = barW
+            paint.shader = LinearGradient(
+                0f, baseLineY - maxBarH, 0f, baseLineY,
+                intArrayOf(
+                    Color.parseColor("#FFE8FDFF"),
+                    Color.parseColor("#FF2BE6FF"),
+                    Color.parseColor("#FF009CE8")
+                ),
+                floatArrayOf(0f, 0.45f, 1f),
+                Shader.TileMode.CLAMP
+            )
+
+            val mid = (barCount - 1) / 2f
             for (i in 0 until barCount) {
-                val centerFrac = 1f - abs(i - (barCount - 1) / 2f) / ((barCount - 1) / 2f)
-                val envelope = centerFrac * centerFrac
-                val wave = 0.28f + 0.72f * abs(sin(t + i * 0.48f))
-                val barH = 2.5f + envelope * wave * (0.4f + smoothLevel * 0.6f) * maxBarH
+                val centerFrac = 1f - abs(i - mid) / mid
+                val envelope = centerFrac * centerFrac * 0.86f + 0.14f * centerFrac
+                val wave = 0.42f + 0.58f * abs(sin(t + i * 0.52f))
+                val barH = 3.5f + envelope * wave * (0.55f + smoothLevel * 0.45f) * maxBarH
                 val x = step * (i + 0.5f)
-                paint.alpha = (90 + 165 * centerFrac).toInt().coerceIn(70, 255)
+                glowPaint.alpha = (25 + 65 * centerFrac).toInt().coerceIn(20, 95)
+                canvas.drawLine(x, baseLineY, x, baseLineY - barH, glowPaint)
+                paint.alpha = (115 + 140 * centerFrac).toInt().coerceIn(95, 255)
                 canvas.drawLine(x, baseLineY, x, baseLineY - barH, paint)
             }
 
