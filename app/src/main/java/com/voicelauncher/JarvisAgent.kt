@@ -1,6 +1,8 @@
 package com.voicelauncher
 
+import android.app.SearchManager
 import android.content.Context
+import android.content.Intent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -30,10 +32,15 @@ object JarvisAgent {
         val model = Prefs.getModel(context).trim()
         val wakeWord = Prefs.getWakeWord(context)
         val systemPrompt = RustBridge.nativeBuildSystemPrompt(wakeWord)
-        val toolsArray = try {
+        val builtInTools = try {
             JSONArray(RustBridge.nativeGetToolsJson())
         } catch (_: Throwable) {
             JSONArray()
+        }
+        val toolsArray = try {
+            McpManager.mergeWithBuiltInTools(context, builtInTools)
+        } catch (_: Throwable) {
+            builtInTools
         }
 
         val conversation = JSONArray()
@@ -65,7 +72,7 @@ object JarvisAgent {
                 return@withContext
             }
 
-            // Preserve full assistant message JSON (keeps Gemini 3/4 thought_signature for tool loops)
+            // Preserve full assistant message JSON (keeps Gemini thought_signature for tool loops)
             conversation.put(message)
             val toolCalls = message.optJSONArray("tool_calls")
             if (toolCalls == null || toolCalls.length() == 0) {
@@ -129,7 +136,10 @@ object JarvisAgent {
         }
     }
 
-    private fun executeTool(context: Context, name: String, args: JSONObject): String {
+    private suspend fun executeTool(context: Context, name: String, args: JSONObject): String {
+        if (McpManager.isMcpTool(name)) {
+            return McpManager.executeTool(context, name, args)
+        }
         return when (name) {
             "open_app" -> {
                 val appName = args.optString("app_name")
@@ -143,9 +153,9 @@ object JarvisAgent {
             "play_music" -> {
                 val query = args.optString("query").trim().take(200)
                 if (query.isBlank()) return JSONObject().put("ok", false).put("error", "Empty search query").toString()
-                val intent = android.content.Intent("android.media.action.MEDIA_PLAY_FROM_SEARCH").apply {
-                    putExtra(android.app.SearchManager.QUERY, query)
-                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                val intent = Intent("android.media.action.MEDIA_PLAY_FROM_SEARCH").apply {
+                    putExtra(SearchManager.QUERY, query)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 val ok = runCatching { context.startActivity(intent); true }.getOrDefault(false)
                 JSONObject().put("ok", ok).put("query", query).toString()
@@ -216,12 +226,15 @@ object JarvisAgent {
             }
 
             val endpoint = URL(apiUrl)
-            require(endpoint.protocol.equals("https", true) ||
-                (endpoint.protocol.equals("http", true) &&
-                    (endpoint.host.equals("localhost", true) || endpoint.host == "127.0.0.1" || endpoint.host == "::1"))) {
+            require(
+                endpoint.protocol.equals("https", true) ||
+                    (endpoint.protocol.equals("http", true) &&
+                        (endpoint.host.equals("localhost", true) || endpoint.host == "127.0.0.1" || endpoint.host == "::1"))
+            ) {
                 "Remote AI endpoints must use HTTPS. HTTP is allowed only for localhost."
             }
             require(endpoint.userInfo == null) { "Endpoint URL must not contain embedded credentials." }
+
             conn = (endpoint.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 20_000
