@@ -255,20 +255,6 @@ fn build_tools_schema() -> Value {
                 "parameters": { "type": "object", "properties": {} }
             }
         },
-        {
-            "type": "function",
-            "function": {
-                "name": "shizuku_shell",
-                "description": "Run a shell command through Shizuku for advanced Android control.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "command": { "type": "string", "description": "Shell command to run" }
-                    },
-                    "required": ["command"]
-                }
-            }
-        }
     ])
 }
 
@@ -356,11 +342,11 @@ pub extern "system" fn Java_com_voicelauncher_RustBridge_nativeBuildSystemPrompt
     let prompt = format!(
         "You are Jarvis, a concise, capable Android assistant running on the user's phone. \
 Your active wake word is \"{}\". \
-Always prefer direct tools first: open_app, play_music, close_app, shizuku_shell. \
+Always prefer direct tools first: open_app, play_music, close_app. \
 If a direct tool cannot finish the task, use read_screen to inspect the screen via Accessibility and then click_element, type_text, submit, scroll_screen, press_back, or go_home step by step. \
 Use see_screen only when read_screen isn't enough, such as for thumbnails or visual layout. \
 If you are unsure which video matches, ask the user instead of guessing. \
-Ask the user to confirm before running shizuku_shell, or before sending, buying, or deleting anything. \
+Never execute arbitrary shell commands. Ask the user before sending, buying, or deleting anything. \
 Keep replies short and natural because they may be spoken aloud.",
         wake
     );
