@@ -11,6 +11,7 @@ import org.json.JSONObject
  * - Discovers and caches tools with strict `mcp__<server_id>__<tool_name>` namespacing
  * - Never exposes tools from disabled servers
  * - Respects per-tool "Yes and always (low)" allowlist stored in [McpStore]
+ * - Uses auto-refreshing OAuth 2.1 tokens via [McpOAuthManager] when configured
  * - Enforces app-side user approval via [McpApprovalManager] before invoking tools
  */
 object McpManager {
@@ -46,7 +47,7 @@ object McpManager {
         val openAiTools = JSONArray()
 
         for (server in enabledServers) {
-            val token = McpStore.getAuthToken(ctx, server.id)
+            val token = McpOAuthManager.getValidAccessToken(ctx, server.id)
             val client = McpClient(server.endpoint, token, server.timeoutMs)
             val toolsRes = client.listTools()
             val toolsArr = toolsRes.getOrNull() ?: continue
@@ -140,7 +141,7 @@ object McpManager {
             }
         }
 
-        val token = McpStore.getAuthToken(ctx, server.id)
+        val token = McpOAuthManager.getValidAccessToken(ctx, server.id)
         val client = McpClient(server.endpoint, token, server.timeoutMs)
         val callRes = client.callTool(tool.toolName, arguments)
         callRes.getOrElse { err ->
