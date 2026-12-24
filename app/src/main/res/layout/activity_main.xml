@@ -434,7 +434,7 @@
                     android:layout_height="40dp"
                     android:layout_marginTop="6dp"
                     android:gravity="center"
-                    android:text="Download Offline Model (~40 MB)"
+                    android:text="Download Offline Model (~200 MB)"
                     android:textColor="#E2F2FF"
                     android:textSize="13sp"
                     android:textStyle="bold" />

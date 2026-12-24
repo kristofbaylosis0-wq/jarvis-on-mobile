@@ -41,6 +41,9 @@ dependencies {
     implementation("net.java.dev.jna:jna:5.18.1@aar")
     implementation("com.alphacephei:vosk-android:0.3.75@aar")
 
+    // Offline Whisper for the command after the wake word
+    implementation("com.k2fsa.sherpa:sherpa-onnx:1.13.8@aar")
+
     // Shizuku privileged shell bridge
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")

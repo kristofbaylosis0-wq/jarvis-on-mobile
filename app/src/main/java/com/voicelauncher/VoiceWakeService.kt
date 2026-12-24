@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
@@ -34,7 +35,6 @@ class VoiceWakeService : Service() {
         const val ACTION_START = "com.voicelauncher.START"
         const val ACTION_STOP = "com.voicelauncher.STOP"
         private const val SAMPLE_RATE = 16000
-        private const val COMMAND_WINDOW_MS = 6000L
     }
 
     private val running = AtomicBoolean(false)
@@ -87,6 +87,7 @@ class VoiceWakeService : Service() {
     override fun onDestroy() {
         running.set(false)
         worker?.interrupt()
+        runCatching { JarvisOverlayService.hide(this) }
         ChatStore.setListening(false)
         ChatStore.setStatus("Stopped")
         ChatStore.setOrbState("idle")
@@ -99,23 +100,27 @@ class VoiceWakeService : Service() {
             var model: Model? = null
             var rec: Recognizer? = null
             var audio: AudioRecord? = null
+            var whisper: WhisperTranscriber? = null
             try {
                 if (!ModelManager.isModelReady(this)) {
                     ChatStore.setStatus("Download offline model in Setup first")
                     stopSelf()
                     return@Thread
                 }
-                ChatStore.setStatus("Loading offline model…")
+                ChatStore.setStatus("Loading offline models…")
                 model = Model(ModelManager.getModelDir(this).absolutePath)
-                rec = Recognizer(model, SAMPLE_RATE.toFloat())
+                whisper = WhisperTranscriber(this)
+
+                var wakeWord = Prefs.getWakeWord(this).lowercase()
+                rec = wakeRecognizer(model, wakeWord)
 
                 val minBuf = AudioRecord.getMinBufferSize(
                     SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
                 )
-                val bufSize = maxOf(minBuf * 2, 4096)
                 audio = AudioRecord(
                     MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                    SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize
+                    SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+                    maxOf(minBuf * 2, 8192)
                 )
                 if (audio.state != AudioRecord.STATE_INITIALIZED) {
                     ChatStore.setStatus("Microphone init failed")
@@ -123,69 +128,107 @@ class VoiceWakeService : Service() {
                     return@Thread
                 }
 
-                var armedUntil = 0L
-                val buf = ByteArray(bufSize)
-                audio.startRecording()
+                val buf = ByteArray(3200) // 0.1 s of audio
+                val preRoll = ArrayDeque<ByteArray>() // last 2 s, so "Jarvis open…" is not cut
+                val command = ArrayList<ByteArray>()
+                var noise = 0.003f
+                var peak = 0.1f
+                var capturing = false
+                var retried = false
+                var heardSpeech = false
+                var total = 0
+                var silent = 0
 
-                val wakeInitial = Prefs.getWakeWord(this)
-                ChatStore.setStatus("Listening silently for \"$wakeInitial\"")
-                updateNotification("Listening silently for \"$wakeInitial\"")
+                audio.startRecording()
+                showIdle(wakeWord)
 
                 while (running.get() && !Thread.currentThread().isInterrupted) {
                     val read = audio.read(buf, 0, buf.size)
                     if (read <= 0) continue
-
-                    // Stream live loudness + 8 tone bands for the blue Jarvis waveform orb
                     pushAudioMetrics(buf, read)
 
-                    val wakeWord = Prefs.getWakeWord(this)
-                    val now = System.currentTimeMillis()
-                    if (rec.acceptWaveForm(buf, read)) {
-                        val text = extractField(rec.result, "text")
-                        if (text.isNotBlank()) {
-                            val parsed = JSONObject(
-                                RustBridge.nativeExtractCommand(text, wakeWord, now <= armedUntil)
-                            )
-                            when (parsed.optString("action")) {
-                                "arm" -> {
-                                    armedUntil = now + COMMAND_WINDOW_MS
-                                    onWakeActivated()
-                                }
-                                "command" -> {
-                                    val cmd = parsed.optString("command")
-                                    armedUntil = 0L
-                                    ChatStore.setStatus("Running: \"$cmd\"")
-                                    JarvisOverlayService.show(this)
-                                    ChatStore.setOverlayCaption("\"$cmd\"")
-                                    serviceScope.launch {
-                                        JarvisAgent.handleUserRequest(this@VoiceWakeService, cmd)
-                                        val w = Prefs.getWakeWord(this@VoiceWakeService)
-                                        ChatStore.setStatus("Listening silently for \"$w\"")
-                                        updateNotification("Listening silently for \"$w\"")
-                                    }
-                                    rec.reset()
-                                }
-                            }
-                        }
-                    } else if (now > armedUntil) {
-                        val partial = extractField(rec.partialResult, "partial")
-                        if (partial.isNotBlank() && partial.lowercase().contains(wakeWord)) {
-                            armedUntil = now + COMMAND_WINDOW_MS
-                            onWakeActivated()
-                        }
-                    } else {
-                        val partial = extractField(rec.partialResult, "partial")
-                        if (partial.isNotBlank()) {
-                            ChatStore.setOverlayCaption(partial)
-                        }
+                    // Do not listen to Jarvis's own voice
+                    if (ChatStore.orbState.value == "speaking") {
+                        preRoll.clear()
+                        rec?.reset()
+                        continue
                     }
 
-                    if (armedUntil != 0L && now > armedUntil) {
-                        armedUntil = 0L
+                    val chunk = buf.copyOf(read)
+                    val (rms, chunkPeak) = loudness(chunk)
+
+                    if (!capturing) {
+                        val current = Prefs.getWakeWord(this).lowercase()
+                        if (current != wakeWord) {
+                            wakeWord = current
+                            rec?.close()
+                            rec = wakeRecognizer(model, wakeWord)
+                            showIdle(wakeWord)
+                        }
+                        preRoll.addLast(chunk)
+                        if (preRoll.size > 20) preRoll.removeFirst()
+                        if (rms < noise * 3f) noise = noise * 0.95f + rms * 0.05f
+                        peak = maxOf(chunkPeak, peak * 0.97f)
+
+                        // Boost a quiet voice before the wake word check
+                        val boosted = amplify(chunk, (0.5f / maxOf(peak, 0.01f)).coerceIn(1f, 6f))
+                        val r = rec ?: continue
+                        val heard = if (r.acceptWaveForm(boosted, boosted.size)) {
+                            extractField(r.result, "text")
+                        } else {
+                            extractField(r.partialResult, "partial")
+                        }
+                        if (heard.contains(wakeWord)) {
+                            r.reset()
+                            command.clear()
+                            command.addAll(preRoll)
+                            preRoll.clear()
+                            capturing = true
+                            retried = false
+                            heardSpeech = false
+                            total = 0
+                            silent = 0
+                            onWakeActivated()
+                        }
+                        continue
+                    }
+
+                    command.add(chunk)
+                    total++
+                    if (rms > maxOf(noise * 2.5f, 0.006f)) {
+                        heardSpeech = true
+                        silent = 0
+                    } else {
+                        silent++
+                    }
+
+                    // Stop after 1.2 s of quiet, 5 s of nothing, or 10 s in total
+                    val done = (heardSpeech && silent >= 12) || (!heardSpeech && total >= 50) || total >= 100
+                    if (!done) continue
+
+                    ChatStore.setStatus("Understanding…")
+                    JarvisOverlayService.update(this, status = "Understanding…")
+                    val text = whisper.transcribe(toFloats(command), SAMPLE_RATE)
+                    command.clear()
+                    val cmd = stripWakeWord(text, wakeWord)
+
+                    if (cmd.isBlank() && !retried) {
+                        // Only the wake word so far: give one more chance to speak
+                        retried = true
+                        heardSpeech = false
+                        total = 0
+                        silent = 0
+                        JarvisOverlayService.update(this, status = "Listening")
+                        continue
+                    }
+
+                    capturing = false
+                    if (cmd.isBlank()) {
                         ChatStore.setOrbState("idle")
-                        ChatStore.setStatus("Listening silently for \"$wakeWord\"")
-                        updateNotification("Listening silently for \"$wakeWord\"")
                         JarvisOverlayService.scheduleHide(this, 800L)
+                        showIdle(wakeWord)
+                    } else {
+                        runCommand(cmd)
                     }
                 }
             } catch (t: Throwable) {
@@ -195,10 +238,85 @@ class VoiceWakeService : Service() {
                 try { audio?.release() } catch (_: Throwable) {}
                 try { rec?.close() } catch (_: Throwable) {}
                 try { model?.close() } catch (_: Throwable) {}
+                try { whisper?.release() } catch (_: Throwable) {}
                 running.set(false)
                 ChatStore.setListening(false)
             }
         }, "JarvisWakeWorker").also { it.start() }
+    }
+
+    /** Small recognizer that only needs to spot the wake word. */
+    private fun wakeRecognizer(model: Model, wakeWord: String): Recognizer {
+        val grammar = JSONArray(listOf(wakeWord, "hey $wakeWord", "[unk]")).toString()
+        return Recognizer(model, SAMPLE_RATE.toFloat(), grammar)
+    }
+
+    private fun showIdle(wakeWord: String) {
+        ChatStore.setStatus("Listening silently for \"$wakeWord\"")
+        updateNotification("Listening silently for \"$wakeWord\"")
+    }
+
+    private fun runCommand(cmd: String) {
+        ChatStore.setStatus("Running: \"$cmd\"")
+        JarvisOverlayService.update(this, status = "Thinking", transcript = cmd)
+        serviceScope.launch {
+            JarvisAgent.handleUserRequest(this@VoiceWakeService, cmd)
+            val reply = ChatStore.messages.value.lastOrNull()?.text
+            val hideAfter = if (Prefs.isVoiceReplyEnabled(this@VoiceWakeService)) 15_000L else 4_000L
+            JarvisOverlayService.update(
+                this@VoiceWakeService, status = "Done", transcript = reply, autoHideMs = hideAfter
+            )
+            showIdle(Prefs.getWakeWord(this@VoiceWakeService))
+        }
+    }
+
+    private fun stripWakeWord(text: String, wakeWord: String): String {
+        val norm = text.lowercase().replace(Regex("[,.!?\"]"), " ").replace(Regex("\\s+"), " ").trim()
+        val cmd = if (norm.contains(wakeWord)) {
+            norm.substringAfter(wakeWord).trim().ifBlank { norm.substringBefore(wakeWord).trim() }
+        } else {
+            norm.replaceFirst(Regex("^(hey|hi|ok|okay) \\S+ ?"), "")
+        }
+        return if (cmd in listOf("hey", "hi", "ok", "okay")) "" else cmd
+    }
+
+    private fun sampleAt(b: ByteArray, i: Int): Int =
+        (b[i * 2 + 1].toInt() shl 8) or (b[i * 2].toInt() and 0xFF)
+
+    /** Returns RMS and peak, both from 0 to 1. */
+    private fun loudness(b: ByteArray): Pair<Float, Float> {
+        val n = b.size / 2
+        if (n == 0) return 0f to 0f
+        var sum = 0.0
+        var max = 0
+        for (i in 0 until n) {
+            val s = sampleAt(b, i)
+            sum += s.toDouble() * s
+            max = maxOf(max, abs(s))
+        }
+        return (sqrt(sum / n) / 32768.0).toFloat() to max / 32768f
+    }
+
+    private fun amplify(b: ByteArray, gain: Float): ByteArray {
+        val out = ByteArray(b.size)
+        for (i in 0 until b.size / 2) {
+            val s = (sampleAt(b, i) * gain).toInt().coerceIn(-32768, 32767)
+            out[i * 2] = s.toByte()
+            out[i * 2 + 1] = (s shr 8).toByte()
+        }
+        return out
+    }
+
+    /** Joins the chunks and raises a quiet command to a normal level. */
+    private fun toFloats(chunks: List<ByteArray>): FloatArray {
+        val out = FloatArray(chunks.sumOf { it.size / 2 })
+        var n = 0
+        for (c in chunks) for (i in 0 until c.size / 2) out[n++] = sampleAt(c, i) / 32768f
+        var max = 0.01f
+        for (v in out) max = maxOf(max, abs(v))
+        val gain = (0.9f / max).coerceIn(1f, 10f)
+        for (i in out.indices) out[i] *= gain
+        return out
     }
 
     private fun onWakeActivated() {
