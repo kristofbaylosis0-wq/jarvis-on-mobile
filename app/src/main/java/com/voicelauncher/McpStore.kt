@@ -29,12 +29,13 @@ data class McpServerConfig(
 )
 
 /**
- * Android Keystore AES-GCM backed storage for remote MCP servers and credentials.
- * Token ciphertexts are stored separately from non-sensitive metadata and never logged.
+ * Android Keystore AES-GCM backed storage for remote MCP servers, credentials,
+ * and per-tool "Yes and always (low)" allowlist entries.
  */
 object McpStore {
     private const val PREFS_NAME = "jarvis_mcp_prefs"
     private const val KEY_SERVERS_JSON = "mcp_servers_v1"
+    private const val KEY_ALLOWED_TOOLS = "mcp_allowed_tools_v1"
     private const val KEY_TOKEN_PREFIX = "mcp_token_v1_"
     private const val KEY_ALIAS = "jarvis_mcp_creds_v1"
     private const val ENC_PREFIX = "enc:"
@@ -60,9 +61,6 @@ object McpStore {
         return gen.generateKey()
     }
 
-    /**
-     * Normalizes a server ID to safe namespace characters: [a-z0-9_], max 24 chars.
-     */
     fun sanitizeId(raw: String): String {
         val cleaned = raw.lowercase()
             .replace(Regex("[^a-z0-9_]+"), "_")
@@ -71,10 +69,6 @@ object McpStore {
         return cleaned.ifEmpty { "server" }
     }
 
-    /**
-     * Enforces HTTPS for remote MCP endpoints; HTTP is permitted only for localhost dev.
-     * Rejects embedded credentials in the URL.
-     */
     fun validateEndpoint(rawUrl: String): String {
         val trimmed = rawUrl.trim()
         require(trimmed.isNotEmpty()) { "MCP endpoint URL cannot be empty." }
@@ -183,6 +177,35 @@ object McpStore {
         val remaining = listServers(ctx).filterNot { it.id == safeId }
         saveServers(ctx, remaining)
         sp(ctx).edit().remove(KEY_TOKEN_PREFIX + safeId).apply()
+        val allowed = listAlwaysAllowedTools(ctx).filterNot { it.startsWith("mcp__${safeId}__") }.toSet()
+        sp(ctx).edit().putStringSet(KEY_ALLOWED_TOOLS, allowed).apply()
+    }
+
+    // --- Per-tool "Yes and always (low)" permission allowlist ---
+
+    @Synchronized
+    fun listAlwaysAllowedTools(ctx: Context): Set<String> =
+        sp(ctx).getStringSet(KEY_ALLOWED_TOOLS, emptySet())?.toSet() ?: emptySet()
+
+    @Synchronized
+    fun isToolAlwaysAllowed(ctx: Context, namespacedTool: String): Boolean =
+        namespacedTool in listAlwaysAllowedTools(ctx)
+
+    @Synchronized
+    fun allowToolAlways(ctx: Context, namespacedTool: String) {
+        val updated = listAlwaysAllowedTools(ctx).toMutableSet().apply { add(namespacedTool) }
+        sp(ctx).edit().putStringSet(KEY_ALLOWED_TOOLS, updated).apply()
+    }
+
+    @Synchronized
+    fun revokeToolAlways(ctx: Context, namespacedTool: String) {
+        val updated = listAlwaysAllowedTools(ctx).toMutableSet().apply { remove(namespacedTool) }
+        sp(ctx).edit().putStringSet(KEY_ALLOWED_TOOLS, updated).apply()
+    }
+
+    @Synchronized
+    fun clearAllAlwaysAllowedTools(ctx: Context) {
+        sp(ctx).edit().remove(KEY_ALLOWED_TOOLS).apply()
     }
 
     @Synchronized
