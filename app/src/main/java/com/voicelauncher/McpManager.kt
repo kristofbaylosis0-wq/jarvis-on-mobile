@@ -10,6 +10,7 @@ import org.json.JSONObject
  * Coordinates enabled remote MCP servers:
  * - Discovers and caches tools with strict `mcp__<server_id>__<tool_name>` namespacing
  * - Never exposes tools from disabled servers
+ * - Respects per-tool "Yes and always (low)" allowlist stored in [McpStore]
  * - Enforces app-side user approval via [McpApprovalManager] before invoking tools
  */
 object McpManager {
@@ -39,10 +40,6 @@ object McpManager {
         return "$NAMESPACE_PREFIX${safeServer}__$safeTool"
     }
 
-    /**
-     * Queries all enabled MCP servers for their tools and returns OpenAI-compatible
-     * function tool definitions. Disabled servers are skipped entirely.
-     */
     suspend fun refreshTools(ctx: Context): JSONArray = withContext(Dispatchers.IO) {
         val enabledServers = McpStore.listServers(ctx).filter { it.enabled }
         val newMap = linkedMapOf<String, DiscoveredTool>()
@@ -91,11 +88,6 @@ object McpManager {
         openAiTools
     }
 
-    /**
-     * Executes a namespaced MCP tool call after checking that:
-     * 1. The server exists and is currently enabled.
-     * 2. User approval is granted if `requireApproval` is true (fails closed if no handler).
-     */
     suspend fun executeTool(
         ctx: Context,
         namespacedName: String,
@@ -120,8 +112,9 @@ object McpManager {
                 .toString()
         }
 
-        if (server.requireApproval) {
-            val approved = McpApprovalManager.requestApproval(
+        val alreadyTrusted = McpStore.isToolAlwaysAllowed(ctx, tool.namespacedName)
+        if (server.requireApproval && !alreadyTrusted) {
+            val decision = McpApprovalManager.requestApproval(
                 McpApprovalRequest(
                     serverId = server.id,
                     serverName = server.name,
@@ -130,11 +123,20 @@ object McpManager {
                     argumentsJson = arguments.toString().take(800)
                 )
             )
-            if (!approved) {
-                return@withContext JSONObject()
-                    .put("ok", false)
-                    .put("error", "User denied or did not approve MCP tool '${tool.namespacedName}'.")
-                    .toString()
+            when (decision) {
+                McpApprovalDecision.AllowOnce -> Unit
+                McpApprovalDecision.AllowAlways -> {
+                    McpStore.allowToolAlways(ctx, tool.namespacedName)
+                }
+                is McpApprovalDecision.DenyWithInstruction -> {
+                    val obj = JSONObject()
+                        .put("ok", false)
+                        .put("error", "User denied MCP tool '${tool.namespacedName}'.")
+                    if (decision.instruction.isNotBlank()) {
+                        obj.put("user_guidance", decision.instruction)
+                    }
+                    return@withContext obj.toString()
+                }
             }
         }
 
@@ -149,9 +151,6 @@ object McpManager {
         }
     }
 
-    /**
-     * Merges built-in Rust tool definitions with currently discovered MCP tools.
-     */
     suspend fun mergeWithBuiltInTools(ctx: Context, builtInTools: JSONArray): JSONArray {
         val merged = JSONArray()
         for (i in 0 until builtInTools.length()) {
