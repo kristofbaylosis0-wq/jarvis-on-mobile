@@ -47,7 +47,6 @@ class JarvisAccessibilityService : AccessibilityService() {
     }
 
     fun dumpScreenJson(maxNodes: Int = 80): String {
-        nodeMap.clear()
         val root = rootInActiveWindow ?: return "{\"error\":\"No active window\"}"
         val array = JSONArray()
         var nextId = 1
