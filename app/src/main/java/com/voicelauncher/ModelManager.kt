@@ -17,14 +17,19 @@ object ModelManager {
     fun getModelDir(context: Context): File = File(context.filesDir, "vosk-model")
 
     private const val WHISPER_URL =
-        "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base.en/resolve/main/"
+        "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small.en/resolve/main/"
     private val WHISPER_FILES = listOf(
-        "base.en-encoder.int8.onnx",
-        "base.en-decoder.int8.onnx",
-        "base.en-tokens.txt"
+        "small.en-encoder.int8.onnx",
+        "small.en-decoder.int8.onnx",
+        "small.en-tokens.txt"
     )
 
-    fun getWhisperDir(context: Context): File = File(context.filesDir, "whisper-base-en")
+    fun getWhisperDir(context: Context): File = File(context.filesDir, "whisper-small-en")
+
+    private fun deleteOldWhisperDir(context: Context) {
+        val oldDir = File(context.filesDir, "whisper-base-en")
+        if (oldDir.exists()) oldDir.deleteRecursively()
+    }
 
     private fun isVoskReady(context: Context): Boolean {
         val dir = getModelDir(context)
@@ -35,6 +40,7 @@ object ModelManager {
         isVoskReady(context) && WHISPER_FILES.all { File(getWhisperDir(context), it).exists() }
 
     private fun downloadWhisper(context: Context, onProgress: (String) -> Unit) {
+        deleteOldWhisperDir(context)
         val dir = getWhisperDir(context).apply { mkdirs() }
         WHISPER_FILES.forEachIndexed { index, name ->
             val target = File(dir, name)
