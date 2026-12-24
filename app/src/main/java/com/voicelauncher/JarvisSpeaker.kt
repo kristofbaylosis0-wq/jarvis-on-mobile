@@ -3,6 +3,7 @@ package com.voicelauncher
 import android.content.Context
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.util.Log
 import java.util.Locale
 import java.util.UUID
 
@@ -28,7 +29,12 @@ object JarvisSpeaker {
                 ) {
                     engine.setLanguage(Locale.US)
                 }
-                engine.setPitch(0.92f)
+                val ukVoices = engine.voices?.filter { it.locale == Locale.UK }.orEmpty()
+                Log.d("JarvisSpeaker", "en-GB voices: ${ukVoices.joinToString { it.name }}")
+                ukVoices
+                    .firstOrNull { "rjs" in it.name || "gbd" in it.name }
+                    ?.let { engine.voice = it }
+                engine.setPitch(0.88f)
                 engine.setSpeechRate(1.04f)
                 engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {

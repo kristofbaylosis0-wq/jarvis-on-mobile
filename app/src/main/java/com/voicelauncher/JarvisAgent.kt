@@ -15,12 +15,44 @@ import java.net.URL
 
 object JarvisAgent {
 
-    private const val MAX_TOOL_STEPS = 8
+    private const val MAX_TOOL_STEPS = 20
+    private const val SCREENSHOT_MARKER = "Current screen screenshot:"
+
+    @Volatile
+    private var pendingShellCommand: String? = null
 
     suspend fun handleUserRequest(context: Context, userText: String) = withContext(Dispatchers.IO) {
         ChatStore.add("user", userText)
         ChatStore.setOrbState("thinking")
         ChatStore.setOverlayCaption("\"$userText\"")
+
+        val normReply = RustBridge.nativeNormalize(userText)
+        val pendingCmd = pendingShellCommand
+        if (pendingCmd != null) {
+            val approved = normReply in setOf(
+                "yes", "yeah", "yep", "sure", "ok", "okay", "confirm", "confirmed",
+                "go ahead", "do it", "proceed", "run it"
+            )
+            val cancelled = normReply in setOf(
+                "no", "nope", "cancel", "stop", "never mind", "nevermind", "abort", "dont", "don t"
+            )
+            if (approved) {
+                pendingShellCommand = null
+                val (code, out) = ShizukuHelper.runShell(pendingCmd)
+                val msg = if (code == 0) {
+                    val trimmed = out.trim().take(200)
+                    if (trimmed.isNotEmpty()) "Done. $trimmed" else "Done."
+                } else {
+                    "Command exited with code $code: ${out.trim().take(160)}"
+                }
+                finishReply(context, msg)
+                return@withContext
+            } else if (cancelled) {
+                pendingShellCommand = null
+                finishReply(context, "Cancelled.")
+                return@withContext
+            }
+        }
 
         val apiKey = Prefs.getApiKey(context)
         if (apiKey.isBlank()) {
@@ -64,6 +96,7 @@ object JarvisAgent {
                 return@withContext
             }
 
+            var pendingScreenshot: String? = null
             for (i in 0 until toolCalls.length()) {
                 val tc = toolCalls.getJSONObject(i)
                 val callId = tc.getString("id")
@@ -74,15 +107,23 @@ object JarvisAgent {
 
                 ChatStore.add("tool", "→ $name($argsRaw)")
                 ChatStore.setOverlayCaption("Running $name…")
-                val result = executeTool(context, name, args)
+                val (result, screenshotBase64) = executeTool(context, name, args)
                 conversation.put(
                     JSONObject()
                         .put("role", "tool")
                         .put("tool_call_id", callId)
                         .put("content", result)
                 )
-                delay(350)
+                if (screenshotBase64 != null) {
+                    pendingScreenshot = screenshotBase64
+                }
+                if (name == "click_element" || name == "submit") {
+                    waitForScreenToLoad()
+                } else {
+                    delay(350)
+                }
             }
+            pendingScreenshot?.let { replaceScreenshotMessage(conversation, it) }
         }
 
         finishReply(context, "Reached max tool steps for this request.")
@@ -151,68 +192,152 @@ object JarvisAgent {
         }
     }
 
-    private fun executeTool(context: Context, name: String, args: JSONObject): String {
+    private suspend fun waitForScreenToLoad(
+        initialDelayMs: Long = 400L,
+        settleQuietMs: Long = 450L,
+        maxWaitMs: Long = 3_000L
+    ) {
+        val svc = JarvisAccessibilityService.instance
+        if (svc == null) {
+            delay(initialDelayMs)
+            return
+        }
+        val start = System.currentTimeMillis()
+        delay(initialDelayMs)
+        while (System.currentTimeMillis() - start < maxWaitMs) {
+            val quietFor = System.currentTimeMillis() - svc.lastEventTimeMs
+            if (quietFor >= settleQuietMs) return
+            delay(150L)
+        }
+    }
+
+    private fun replaceScreenshotMessage(conversation: JSONArray, base64Jpeg: String) {
+        val filtered = ArrayList<Any>(conversation.length())
+        for (i in 0 until conversation.length()) {
+            val item = conversation.optJSONObject(i)
+            val content = item?.optJSONArray("content")
+            val isOldScreenshot = item?.optString("role") == "user" &&
+                content != null &&
+                content.length() > 0 &&
+                content.optJSONObject(0)?.optString("text") == SCREENSHOT_MARKER
+            if (!isOldScreenshot) {
+                filtered.add(conversation.get(i))
+            }
+        }
+        while (conversation.length() > 0) {
+            conversation.remove(conversation.length() - 1)
+        }
+        for (item in filtered) {
+            conversation.put(item)
+        }
+        val contentArr = JSONArray()
+            .put(JSONObject().put("type", "text").put("text", SCREENSHOT_MARKER))
+            .put(
+                JSONObject()
+                    .put("type", "image_url")
+                    .put(
+                        "image_url",
+                        JSONObject().put("url", "data:image/jpeg;base64,$base64Jpeg")
+                    )
+            )
+        conversation.put(JSONObject().put("role", "user").put("content", contentArr))
+    }
+
+    private suspend fun executeTool(
+        context: Context,
+        name: String,
+        args: JSONObject
+    ): Pair<String, String?> {
         return when (name) {
             "open_app" -> {
                 val appName = args.optString("app_name")
                 val match = AppMatcher.findBestMatch(appName, AppMatcher.loadLaunchableApps(context))
-                if (match == null) "{\"ok\":false,\"error\":\"App not found: $appName\"}"
+                val res = if (match == null) "{\"ok\":false,\"error\":\"App not found: $appName\"}"
                 else {
                     val ok = ShizukuHelper.launch(context, match.packageName)
                     "{\"ok\":$ok,\"label\":\"${match.label}\",\"package\":\"${match.packageName}\"}"
                 }
+                res to null
             }
             "play_music" -> {
                 val q = args.optString("query")
                 val ok = startMusicSearch(context, q)
-                "{\"ok\":$ok,\"query\":\"$q\"}"
+                "{\"ok\":$ok,\"query\":\"$q\"}" to null
             }
             "close_app" -> {
                 val appName = args.optString("app_name")
                 val match = AppMatcher.findBestMatch(appName, AppMatcher.loadLaunchableApps(context))
-                if (match == null) "{\"ok\":false,\"error\":\"App not found: $appName\"}"
+                val res = if (match == null) "{\"ok\":false,\"error\":\"App not found: $appName\"}"
                 else {
                     val ok = ShizukuHelper.forceStop(match.packageName)
                     "{\"ok\":$ok,\"label\":\"${match.label}\"}"
                 }
+                res to null
             }
             "read_screen" -> {
                 val svc = JarvisAccessibilityService.instance
-                    ?: return "{\"ok\":false,\"error\":\"Accessibility Service not enabled\"}"
-                svc.dumpScreenJson()
+                    ?: return "{\"ok\":false,\"error\":\"Accessibility Service not enabled\"}" to null
+                svc.dumpScreenJson() to null
+            }
+            "see_screen" -> {
+                val svc = JarvisAccessibilityService.instance
+                    ?: return "{\"ok\":false,\"error\":\"Accessibility Service not enabled\"}" to null
+                val shot = svc.takeScreenshotJpegBase64()
+                shot.fold(
+                    onSuccess = { b64 ->
+                        "{\"ok\":true,\"note\":\"Screenshot attached in the next message.\"}" to b64
+                    },
+                    onFailure = { err ->
+                        JSONObject()
+                            .put("ok", false)
+                            .put("error", err.message ?: "Screenshot failed")
+                            .toString() to null
+                    }
+                )
             }
             "click_element" -> {
                 val svc = JarvisAccessibilityService.instance
-                    ?: return "{\"ok\":false,\"error\":\"Accessibility Service not enabled\"}"
+                    ?: return "{\"ok\":false,\"error\":\"Accessibility Service not enabled\"}" to null
                 val ok = svc.clickNode(args.optInt("id", -1))
-                "{\"ok\":$ok}"
+                "{\"ok\":$ok}" to null
             }
             "type_text" -> {
                 val svc = JarvisAccessibilityService.instance
-                    ?: return "{\"ok\":false,\"error\":\"Accessibility Service not enabled\"}"
+                    ?: return "{\"ok\":false,\"error\":\"Accessibility Service not enabled\"}" to null
                 val ok = svc.typeText(args.optInt("id", -1), args.optString("text"))
-                "{\"ok\":$ok}"
+                "{\"ok\":$ok}" to null
+            }
+            "submit" -> {
+                val svc = JarvisAccessibilityService.instance
+                    ?: return "{\"ok\":false,\"error\":\"Accessibility Service not enabled\"}" to null
+                val ok = svc.submit()
+                "{\"ok\":$ok}" to null
             }
             "scroll_screen" -> {
                 val svc = JarvisAccessibilityService.instance
-                    ?: return "{\"ok\":false,\"error\":\"Accessibility Service not enabled\"}"
+                    ?: return "{\"ok\":false,\"error\":\"Accessibility Service not enabled\"}" to null
                 val ok = svc.scroll(args.optString("direction", "down"))
-                "{\"ok\":$ok}"
+                "{\"ok\":$ok}" to null
             }
             "press_back" -> {
                 val ok = JarvisAccessibilityService.instance?.pressBack() ?: false
-                "{\"ok\":$ok}"
+                "{\"ok\":$ok}" to null
             }
             "go_home" -> {
                 val ok = JarvisAccessibilityService.instance?.goHome() ?: false
-                "{\"ok\":$ok}"
+                "{\"ok\":$ok}" to null
             }
             "shizuku_shell" -> {
                 val cmd = args.optString("command")
-                val (code, out) = ShizukuHelper.runShell(cmd)
-                JSONObject().put("exit_code", code).put("output", out.take(1000)).toString()
+                pendingShellCommand = cmd
+                JSONObject()
+                    .put("ok", false)
+                    .put("needs_confirmation", true)
+                    .put("command", cmd)
+                    .put("message", "Ask the user to confirm before running this shell command: $cmd")
+                    .toString() to null
             }
-            else -> "{\"ok\":false,\"error\":\"Unknown tool: $name\"}"
+            else -> "{\"ok\":false,\"error\":\"Unknown tool: $name\"}" to null
         }
     }
 

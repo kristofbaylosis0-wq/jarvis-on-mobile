@@ -212,6 +212,22 @@ fn build_tools_schema() -> Value {
         {
             "type": "function",
             "function": {
+                "name": "submit",
+                "description": "Press Enter/Search in the currently focused text field (Android 11+).",
+                "parameters": { "type": "object", "properties": {} }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "see_screen",
+                "description": "Take a screenshot of the current screen and return it as an image. Use only when read_screen isn't enough (such as for thumbnails or visual content).",
+                "parameters": { "type": "object", "properties": {} }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
                 "name": "scroll_screen",
                 "description": "Scroll the current screen up or down.",
                 "parameters": {
@@ -341,7 +357,10 @@ pub extern "system" fn Java_com_voicelauncher_RustBridge_nativeBuildSystemPrompt
         "You are Jarvis, a concise, capable Android assistant running on the user's phone. \
 Your active wake word is \"{}\". \
 Always prefer direct tools first: open_app, play_music, close_app, shizuku_shell. \
-If a direct tool cannot finish the task, use read_screen to inspect the screen via Accessibility and then click_element, type_text, scroll_screen, press_back, or go_home step by step. \
+If a direct tool cannot finish the task, use read_screen to inspect the screen via Accessibility and then click_element, type_text, submit, scroll_screen, press_back, or go_home step by step. \
+Use see_screen only when read_screen isn't enough, such as for thumbnails or visual layout. \
+If you are unsure which video matches, ask the user instead of guessing. \
+Ask the user to confirm before running shizuku_shell, or before sending, buying, or deleting anything. \
 Keep replies short and natural because they may be spoken aloud.",
         wake
     );

@@ -1,11 +1,19 @@
 package com.voicelauncher
 
 import android.accessibilityservice.AccessibilityService
+import android.graphics.Bitmap
+import android.os.Build
 import android.os.Bundle
+import android.util.Base64
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import kotlin.coroutines.resume
 
 class JarvisAccessibilityService : AccessibilityService() {
 
@@ -17,12 +25,18 @@ class JarvisAccessibilityService : AccessibilityService() {
 
     private val nodeMap = HashMap<Int, AccessibilityNodeInfo>()
 
+    @Volatile
+    var lastEventTimeMs: Long = 0L
+        private set
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        lastEventTimeMs = System.currentTimeMillis()
+    }
 
     override fun onInterrupt() {}
 
@@ -86,6 +100,89 @@ class JarvisAccessibilityService : AccessibilityService() {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
         return target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    fun submit(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+        val root = rootInActiveWindow ?: return false
+        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?: findFocusedEditable(root)
+            ?: return false
+        return focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+    }
+
+    private fun findFocusedEditable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (node == null) return null
+        if (node.isEditable && node.isFocused) return node
+        for (i in 0 until node.childCount) {
+            findFocusedEditable(node.getChild(i))?.let { return it }
+        }
+        return null
+    }
+
+    suspend fun takeScreenshotJpegBase64(maxWidth: Int = 720, quality: Int = 70): Result<String> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return Result.failure(IllegalStateException("Screenshots require Android 11+"))
+        }
+        return suspendCancellableCoroutine { cont ->
+            try {
+                takeScreenshot(
+                    Display.DEFAULT_DISPLAY,
+                    mainExecutor,
+                    object : TakeScreenshotCallback {
+                        override fun onSuccess(screenshot: ScreenshotResult) {
+                            val buffer = screenshot.hardwareBuffer
+                            val result = try {
+                                val hw = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
+                                    ?: return@onSuccess cont.resume(
+                                        Result.failure(IllegalStateException("Failed to wrap screenshot buffer"))
+                                    )
+                                val soft = hw.copy(Bitmap.Config.ARGB_8888, false)
+                                hw.recycle()
+                                if (soft == null) {
+                                    Result.failure(IllegalStateException("Failed to copy screenshot bitmap"))
+                                } else {
+                                    val scaled = if (soft.width > maxWidth) {
+                                        val h = ((soft.height.toFloat() / soft.width) * maxWidth)
+                                            .toInt().coerceAtLeast(1)
+                                        Bitmap.createScaledBitmap(soft, maxWidth, h, true).also {
+                                            soft.recycle()
+                                        }
+                                    } else {
+                                        soft
+                                    }
+                                    val out = ByteArrayOutputStream()
+                                    scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                                    scaled.recycle()
+                                    val bytes = out.toByteArray()
+                                    runCatching {
+                                        File(cacheDir, "last_screenshot.jpg").writeBytes(bytes)
+                                    }
+                                    Result.success(Base64.encodeToString(bytes, Base64.NO_WRAP))
+                                }
+                            } catch (t: Throwable) {
+                                Result.failure(t)
+                            } finally {
+                                runCatching { buffer.close() }
+                            }
+                            if (cont.isActive) cont.resume(result)
+                        }
+
+                        override fun onFailure(errorCode: Int) {
+                            if (cont.isActive) {
+                                cont.resume(
+                                    Result.failure(
+                                        IllegalStateException("takeScreenshot failed with code $errorCode")
+                                    )
+                                )
+                            }
+                        }
+                    }
+                )
+            } catch (t: Throwable) {
+                if (cont.isActive) cont.resume(Result.failure(t))
+            }
+        }
     }
 
     fun scroll(direction: String): Boolean {
