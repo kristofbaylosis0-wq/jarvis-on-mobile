@@ -1,28 +1,57 @@
 package com.voicelauncher
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
+import com.k2fsa.sherpa.onnx.OfflineTts
+import com.k2fsa.sherpa.onnx.OfflineTtsConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
+import java.io.File
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Offline Android Text-To-Speech voice tuned to feel crisp and Jarvis-like
- * (prefers UK English when available on the device, with clean default fallback).
+ * Offline Piper TTS (vits-piper-en_GB-alan-medium via sherpa-onnx),
+ * with Android TextToSpeech as fallback if the Piper model is missing or fails.
  */
 object JarvisSpeaker {
 
-    private var tts: TextToSpeech? = null
+    private const val TAG = "JarvisSpeaker"
+
+    private val executor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "JarvisSpeaker").apply { isDaemon = true }
+    }
+    private val generation = AtomicInteger(0)
+
     @Volatile
-    private var ready = false
+    private var piperTts: OfflineTts? = null
+
+    @Volatile
+    private var currentTrack: AudioTrack? = null
+
+    private var androidTts: TextToSpeech? = null
+
+    @Volatile
+    private var androidReady = false
 
     fun init(context: Context) {
-        if (tts != null) return
         val appCtx = context.applicationContext
-        tts = TextToSpeech(appCtx) { status ->
+        initAndroidTts(appCtx)
+        executor.execute { ensurePiperTts(appCtx) }
+    }
+
+    private fun initAndroidTts(appCtx: Context) {
+        if (androidTts != null) return
+        androidTts = TextToSpeech(appCtx) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                val engine = tts ?: return@TextToSpeech
+                val engine = androidTts ?: return@TextToSpeech
                 val ukResult = engine.setLanguage(Locale.UK)
                 if (ukResult == TextToSpeech.LANG_MISSING_DATA ||
                     ukResult == TextToSpeech.LANG_NOT_SUPPORTED
@@ -30,7 +59,7 @@ object JarvisSpeaker {
                     engine.setLanguage(Locale.US)
                 }
                 val ukVoices = engine.voices?.filter { it.locale == Locale.UK }.orEmpty()
-                Log.d("JarvisSpeaker", "en-GB voices: ${ukVoices.joinToString { it.name }}")
+                Log.d(TAG, "en-GB voices: ${ukVoices.joinToString { it.name }}")
                 ukVoices
                     .firstOrNull { "rjs" in it.name || "gbd" in it.name }
                     ?.let { engine.voice = it }
@@ -52,8 +81,32 @@ object JarvisSpeaker {
                         JarvisOverlayService.scheduleHide(appCtx, 2500L)
                     }
                 })
-                ready = true
+                androidReady = true
             }
+        }
+    }
+
+    @Synchronized
+    private fun ensurePiperTts(appCtx: Context): OfflineTts? {
+        piperTts?.let { return it }
+        if (!ModelManager.isPiperReady(appCtx)) return null
+        return try {
+            val dir = ModelManager.getPiperDir(appCtx)
+            val config = OfflineTtsConfig(
+                model = OfflineTtsModelConfig(
+                    vits = OfflineTtsVitsModelConfig(
+                        model = File(dir, ModelManager.PIPER_MODEL_FILE).absolutePath,
+                        tokens = File(dir, "tokens.txt").absolutePath,
+                        dataDir = File(dir, "espeak-ng-data").absolutePath
+                    ),
+                    numThreads = 2,
+                    provider = "cpu"
+                )
+            )
+            OfflineTts(assetManager = null, config = config).also { piperTts = it }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to init Piper TTS, falling back to Android TTS", t)
+            null
         }
     }
 
@@ -64,19 +117,113 @@ object JarvisSpeaker {
         }
         val clean = text.trim()
         if (clean.isEmpty()) return
-        if (tts == null) init(context)
-        val engine = tts
-        if (engine != null && ready) {
-            ChatStore.setOrbState("speaking")
-            engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
-        } else {
-            JarvisOverlayService.scheduleHide(context, 3000L)
+        val appCtx = context.applicationContext
+        val myGen = generation.incrementAndGet()
+        stopPlaybackOnly()
+        ChatStore.setOrbState("speaking")
+
+        executor.execute {
+            if (myGen != generation.get()) return@execute
+            val playedWithPiper = trySpeakWithPiper(appCtx, clean, myGen)
+            if (!playedWithPiper && myGen == generation.get()) {
+                speakWithAndroidTts(appCtx, clean)
+            }
         }
     }
 
-    fun stop() {
+    private fun trySpeakWithPiper(appCtx: Context, text: String, myGen: Int): Boolean {
+        val engine = ensurePiperTts(appCtx) ?: return false
+        var track: AudioTrack? = null
+        var finished = false
         try {
-            tts?.stop()
+            val audio = engine.generate(text = text, sid = 0, speed = 1.0f)
+            if (myGen != generation.get()) {
+                finished = true
+                return true
+            }
+            val samples = audio.samples
+            val sampleRate = audio.sampleRate
+            if (samples.isEmpty() || sampleRate <= 0) return false
+
+            val minBuf = AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_FLOAT
+            )
+            val bufferBytes = maxOf(minBuf, samples.size * 4).coerceAtMost(maxOf(minBuf * 4, 65536))
+            track = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(bufferBytes)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+
+            currentTrack = track
+            track.play()
+            var offset = 0
+            while (offset < samples.size && myGen == generation.get()) {
+                val chunk = minOf(2048, samples.size - offset)
+                val written = track.write(samples, offset, chunk, AudioTrack.WRITE_BLOCKING)
+                if (written <= 0) break
+                offset += written
+            }
+            finished = true
+            return true
+        } catch (t: Throwable) {
+            Log.w(TAG, "Piper TTS playback failed, falling back to Android TTS", t)
+            return false
+        } finally {
+            try {
+                track?.stop()
+            } catch (_: Throwable) {}
+            try {
+                track?.release()
+            } catch (_: Throwable) {}
+            if (currentTrack === track) currentTrack = null
+            if (finished && myGen == generation.get()) {
+                ChatStore.setOrbState("idle")
+                JarvisOverlayService.scheduleHide(appCtx, 2500L)
+            }
+        }
+    }
+
+    private fun speakWithAndroidTts(appCtx: Context, text: String) {
+        if (androidTts == null) initAndroidTts(appCtx)
+        val engine = androidTts
+        if (engine != null && androidReady) {
+            ChatStore.setOrbState("speaking")
+            engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
+        } else {
+            ChatStore.setOrbState("idle")
+            JarvisOverlayService.scheduleHide(appCtx, 3000L)
+        }
+    }
+
+    private fun stopPlaybackOnly() {
+        try {
+            currentTrack?.pause()
+            currentTrack?.flush()
+            currentTrack?.stop()
         } catch (_: Throwable) {}
+        try {
+            androidTts?.stop()
+        } catch (_: Throwable) {}
+    }
+
+    fun stop() {
+        generation.incrementAndGet()
+        stopPlaybackOnly()
+        ChatStore.setOrbState("idle")
     }
 }
