@@ -18,8 +18,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Offline Piper TTS (vits-piper-en_GB-alan-medium via sherpa-onnx),
- * with Android TextToSpeech as fallback if the Piper model is missing or fails.
+ * Offline Piper TTS (vits-piper-en_GB-alan-medium via sherpa-onnx, bundled in APK assets),
+ * with Android TextToSpeech as fallback if the bundled voice fails to load or play.
  */
 object JarvisSpeaker {
 
@@ -89,7 +89,10 @@ object JarvisSpeaker {
     @Synchronized
     private fun ensurePiperTts(appCtx: Context): OfflineTts? {
         piperTts?.let { return it }
-        if (!ModelManager.isPiperReady(appCtx)) return null
+        if (!ModelManager.ensurePiperExtracted(appCtx)) {
+            Log.w(TAG, "Bundled Piper voice unavailable, falling back to Android TTS")
+            return null
+        }
         return try {
             val dir = ModelManager.getPiperDir(appCtx)
             val config = OfflineTtsConfig(

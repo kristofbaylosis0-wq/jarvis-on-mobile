@@ -1,10 +1,9 @@
 package com.voicelauncher
 
 import android.content.Context
+import android.content.res.AssetManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
-import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -26,13 +25,12 @@ object ModelManager {
         "small.en-tokens.txt"
     )
 
-    private const val PIPER_URL =
-        "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_GB-alan-medium.tar.bz2"
+    private const val PIPER_ASSET_DIR = "piper-en-gb-alan-medium"
     const val PIPER_MODEL_FILE = "en_GB-alan-medium.onnx"
 
     fun getWhisperDir(context: Context): File = File(context.filesDir, "whisper-small-en")
 
-    fun getPiperDir(context: Context): File = File(context.filesDir, "piper-en-gb-alan-medium")
+    fun getPiperDir(context: Context): File = File(context.filesDir, PIPER_ASSET_DIR)
 
     private fun deleteOldWhisperDir(context: Context) {
         val oldDir = File(context.filesDir, "whisper-base-en")
@@ -49,6 +47,59 @@ object ModelManager {
         return File(dir, PIPER_MODEL_FILE).exists() &&
             File(dir, "tokens.txt").exists() &&
             File(dir, "espeak-ng-data").isDirectory
+    }
+
+    /** Copies the Piper voice bundled inside APK assets to filesDir once. */
+    fun ensurePiperExtracted(context: Context): Boolean {
+        if (isPiperReady(context)) return true
+        val targetDir = getPiperDir(context)
+        val tmpDir = File(context.filesDir, "$PIPER_ASSET_DIR-tmp")
+        return try {
+            if (tmpDir.exists()) tmpDir.deleteRecursively()
+            tmpDir.mkdirs()
+            copyAssetDir(context.assets, PIPER_ASSET_DIR, tmpDir)
+            val ready = File(tmpDir, PIPER_MODEL_FILE).exists() &&
+                File(tmpDir, "tokens.txt").exists() &&
+                File(tmpDir, "espeak-ng-data").isDirectory
+            if (!ready) {
+                tmpDir.deleteRecursively()
+                return false
+            }
+            if (targetDir.exists()) targetDir.deleteRecursively()
+            if (!tmpDir.renameTo(targetDir)) {
+                tmpDir.copyRecursively(targetDir, overwrite = true)
+                tmpDir.deleteRecursively()
+            }
+            isPiperReady(context)
+        } catch (_: Throwable) {
+            tmpDir.deleteRecursively()
+            false
+        }
+    }
+
+    private fun copyAssetDir(assets: AssetManager, assetPath: String, outDir: File) {
+        val entries = assets.list(assetPath).orEmpty()
+        if (entries.isEmpty()) {
+            outDir.parentFile?.mkdirs()
+            assets.open(assetPath).use { input ->
+                FileOutputStream(outDir).use { output -> input.copyTo(output) }
+            }
+            return
+        }
+        outDir.mkdirs()
+        for (name in entries) {
+            val childAsset = "$assetPath/$name"
+            val childOut = File(outDir, name)
+            val nested = assets.list(childAsset).orEmpty()
+            if (nested.isNotEmpty()) {
+                copyAssetDir(assets, childAsset, childOut)
+            } else {
+                childOut.parentFile?.mkdirs()
+                assets.open(childAsset).use { input ->
+                    FileOutputStream(childOut).use { output -> input.copyTo(output) }
+                }
+            }
+        }
     }
 
     fun isModelReady(context: Context): Boolean =
@@ -96,98 +147,12 @@ object ModelManager {
         }
     }
 
-    private fun downloadPiper(context: Context, onProgress: (String) -> Unit) {
-        if (isPiperReady(context)) return
-        val piperDir = getPiperDir(context)
-        val archiveFile = File(context.cacheDir, "vits-piper-en_GB-alan-medium.tar.bz2")
-        val extractDir = File(context.cacheDir, "piper-extract")
-        if (extractDir.exists()) extractDir.deleteRecursively()
-        if (archiveFile.exists()) archiveFile.delete()
-        extractDir.mkdirs()
-
-        try {
-            onProgress("Downloading Piper voice (~82 MB)…")
-            val conn = (URL(PIPER_URL).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 20_000
-                readTimeout = 60_000
-                instanceFollowRedirects = true
-            }
-            try {
-                if (conn.responseCode != 200) error("Piper download failed: HTTP ${conn.responseCode}")
-                val total = conn.contentLengthLong
-                var done = 0L
-                var lastPct = -1
-                BufferedInputStream(conn.inputStream).use { input ->
-                    FileOutputStream(archiveFile).use { output ->
-                        val buf = ByteArray(16 * 1024)
-                        while (true) {
-                            val r = input.read(buf)
-                            if (r == -1) break
-                            output.write(buf, 0, r)
-                            done += r
-                            if (total > 0) {
-                                val pct = ((done * 100) / total).toInt()
-                                if (pct != lastPct && pct % 5 == 0) {
-                                    lastPct = pct
-                                    onProgress("Piper voice: $pct%")
-                                }
-                            }
-                        }
-                    }
-                }
-                if (total > 0 && done != total) error("Piper download was cut off, try again")
-            } finally {
-                conn.disconnect()
-            }
-
-            onProgress("Extracting Piper voice…")
-            val canonicalBase = extractDir.canonicalPath + File.separator
-            BufferedInputStream(archiveFile.inputStream()).use { fis ->
-                BZip2CompressorInputStream(fis).use { bz2 ->
-                    TarArchiveInputStream(bz2).use { tar ->
-                        val buf = ByteArray(16 * 1024)
-                        var entry = tar.nextEntry
-                        while (entry != null) {
-                            val outFile = File(extractDir, entry.name)
-                            if (!outFile.canonicalPath.startsWith(canonicalBase)) {
-                                throw SecurityException("Bad tar entry: ${entry.name}")
-                            }
-                            if (entry.isDirectory) {
-                                outFile.mkdirs()
-                            } else {
-                                outFile.parentFile?.mkdirs()
-                                FileOutputStream(outFile).use { fos ->
-                                    while (true) {
-                                        val len = tar.read(buf)
-                                        if (len == -1) break
-                                        fos.write(buf, 0, len)
-                                    }
-                                }
-                            }
-                            entry = tar.nextEntry
-                        }
-                    }
-                }
-            }
-
-            val root = extractDir.listFiles()?.firstOrNull {
-                it.isDirectory && File(it, PIPER_MODEL_FILE).exists()
-            } ?: error("Piper archive missing $PIPER_MODEL_FILE")
-            if (piperDir.exists()) piperDir.deleteRecursively()
-            if (!root.renameTo(piperDir)) root.copyRecursively(piperDir, overwrite = true)
-        } finally {
-            archiveFile.delete()
-            extractDir.deleteRecursively()
-        }
-    }
-
     suspend fun downloadAndExtract(context: Context, onProgress: (String) -> Unit): Result<File> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val modelDir = getModelDir(context)
                 if (isVoskReady(context)) {
                     downloadWhisper(context, onProgress)
-                    downloadPiper(context, onProgress)
                     onProgress("Ready (offline, zero chime)")
                     return@runCatching modelDir
                 }
@@ -261,7 +226,6 @@ object ModelManager {
                 zipFile.delete()
                 extractDir.deleteRecursively()
                 downloadWhisper(context, onProgress)
-                downloadPiper(context, onProgress)
                 onProgress("Ready (offline, zero chime)")
                 modelDir
             }
