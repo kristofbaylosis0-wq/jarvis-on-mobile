@@ -1,0 +1,355 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#030B14"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="14dp">
+
+        <!-- CARD 1: SILENT WAKE LISTENER -->
+        <LinearLayout
+            android:id="@+id/cardWakeListener"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="14dp"
+            android:layout_marginBottom="12dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:layout_marginBottom="8dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="SILENT WAKE LISTENER"
+                    android:textColor="#5CEEFF"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    android:letterSpacing="0.08" />
+
+                <TextView
+                    android:id="@+id/tvSetupWakeBadge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="● Ready"
+                    android:textColor="#4ADE80"
+                    android:textSize="11.5sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
+
+                <com.voicelauncher.HudEmblemView
+                    android:id="@+id/emblemWakeMic"
+                    android:layout_width="78dp"
+                    android:layout_height="78dp"
+                    android:layout_marginEnd="12dp" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tvSetupListenerStatus"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Stopped"
+                        android:textColor="#E8F6FF"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        android:layout_marginBottom="6dp" />
+
+                    <TextView
+                        android:id="@+id/btnSetupToggleWake"
+                        android:layout_width="match_parent"
+                        android:layout_height="40dp"
+                        android:gravity="center"
+                        android:text="▶  Start Silent Listener"
+                        android:textColor="#FFFFFF"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        android:layout_marginBottom="8dp" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Custom Voice Word"
+                        android:textColor="#88A9BF"
+                        android:textSize="11sp"
+                        android:layout_marginBottom="3dp" />
+
+                    <EditText
+                        android:id="@+id/etSetupWakeWord"
+                        android:layout_width="match_parent"
+                        android:layout_height="38dp"
+                        android:background="#0B1B2B"
+                        android:hint="jarvis"
+                        android:textColor="#E8F6FF"
+                        android:textColorHint="#5A7A90"
+                        android:textSize="13sp"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:singleLine="true"
+                        android:layout_marginBottom="6dp" />
+
+                    <TextView
+                        android:id="@+id/btnSetupSaveWakeWord"
+                        android:layout_width="match_parent"
+                        android:layout_height="36dp"
+                        android:gravity="center"
+                        android:text="Save Voice Word (Applies Live)"
+                        android:textColor="#D9F2FF"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- CARD 2: HUD OVERLAY & VOICE -->
+        <LinearLayout
+            android:id="@+id/cardOverlayVoice"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="14dp"
+            android:layout_marginBottom="12dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:layout_marginBottom="8dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="HUD OVERLAY &amp; VOICE"
+                    android:textColor="#5CEEFF"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    android:letterSpacing="0.08" />
+
+                <TextView
+                    android:id="@+id/tvSetupOverlayBadge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="● Optional"
+                    android:textColor="#4ADE80"
+                    android:textSize="11.5sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
+
+                <com.voicelauncher.HudEmblemView
+                    android:id="@+id/emblemReactorJ"
+                    android:layout_width="78dp"
+                    android:layout_height="78dp"
+                    android:layout_marginEnd="12dp" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/btnSetupOverlayPerm"
+                        android:layout_width="match_parent"
+                        android:layout_height="36dp"
+                        android:gravity="center"
+                        android:text="Allow Display Over Other Apps"
+                        android:textColor="#D9F2FF"
+                        android:textSize="12sp"
+                        android:layout_marginBottom="6dp" />
+
+                    <TextView
+                        android:id="@+id/btnSetupPreviewOrb"
+                        android:layout_width="match_parent"
+                        android:layout_height="36dp"
+                        android:gravity="center"
+                        android:text="Preview Blue Jarvis Orb &amp; Voice"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:layout_marginBottom="6dp" />
+
+                    <TextView
+                        android:id="@+id/btnSetupToggleTts"
+                        android:layout_width="match_parent"
+                        android:layout_height="36dp"
+                        android:gravity="center"
+                        android:text="Jarvis Voice Reply (TTS): ON"
+                        android:textColor="#D9F2FF"
+                        android:textSize="12sp" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- CARD 3: AI BRAIN (OPENAI-COMPATIBLE) -->
+        <LinearLayout
+            android:id="@+id/cardAiBrain"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="14dp"
+            android:layout_marginBottom="12dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="AI BRAIN (OPENAI-COMPATIBLE)"
+                android:textColor="#5CEEFF"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:letterSpacing="0.08"
+                android:layout_marginBottom="8dp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
+
+                <com.voicelauncher.HudEmblemView
+                    android:id="@+id/emblemBrain"
+                    android:layout_width="78dp"
+                    android:layout_height="78dp"
+                    android:layout_marginEnd="12dp" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <EditText
+                        android:id="@+id/etSetupApiUrl"
+                        android:layout_width="match_parent"
+                        android:layout_height="38dp"
+                        android:background="#0B1B2B"
+                        android:hint="https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+                        android:textColor="#E8F6FF"
+                        android:textColorHint="#5A7A90"
+                        android:textSize="12sp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:singleLine="true"
+                        android:inputType="textUri"
+                        android:layout_marginBottom="6dp" />
+
+                    <EditText
+                        android:id="@+id/etSetupModel"
+                        android:layout_width="match_parent"
+                        android:layout_height="38dp"
+                        android:background="#0B1B2B"
+                        android:hint="gemini-3.5-flash-lite"
+                        android:textColor="#E8F6FF"
+                        android:textColorHint="#5A7A90"
+                        android:textSize="12.5sp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:singleLine="true"
+                        android:layout_marginBottom="6dp" />
+
+                    <EditText
+                        android:id="@+id/etSetupApiKey"
+                        android:layout_width="match_parent"
+                        android:layout_height="38dp"
+                        android:background="#0B1B2B"
+                        android:hint="API Key (Optional for Localhost)"
+                        android:textColor="#E8F6FF"
+                        android:textColorHint="#5A7A90"
+                        android:textSize="12.5sp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:singleLine="true"
+                        android:inputType="textPassword"
+                        android:layout_marginBottom="8dp" />
+
+                    <TextView
+                        android:id="@+id/btnSetupSaveAi"
+                        android:layout_width="match_parent"
+                        android:layout_height="38dp"
+                        android:gravity="center"
+                        android:text="Save AI Settings"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12.5sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- CARD 4: SYSTEM & PERMISSIONS (UNIVERSAL ANDROID-ONLY) -->
+        <LinearLayout
+            android:id="@+id/cardSystemPerms"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="14dp"
+            android:layout_marginBottom="10dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="SYSTEM &amp; PERMISSIONS • ANDROID ONLY"
+                android:textColor="#5CEEFF"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:letterSpacing="0.08"
+                android:layout_marginBottom="8dp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
+
+                <com.voicelauncher.HudEmblemView
+                    android:id="@+id/emblemShield"
+                    android:layout_width="78dp"
+                    android:layout_height="78dp"
+                    android:layout_marginEnd="12dp" />
+
+                <LinearLayout
+                    android:id="@+id/capabilityRowsContainer"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:text="JARVIS • ALWAYS HERE TO HELP  |  ANDROID ONLY (API 26+)"
+            android:textColor="#5F869E"
+            android:textSize="10.5sp"
+            android:letterSpacing="0.10"
+            android:paddingTop="4dp"
+            android:paddingBottom="12dp" />
+
+    </LinearLayout>
+</ScrollView>
