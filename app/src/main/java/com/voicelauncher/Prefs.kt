@@ -40,7 +40,8 @@ object Prefs {
         val stored = prefs.getString(KEY_API_KEY, "").orEmpty()
         if (stored.isBlank()) return ""
         return try {
-            val bytes = Base64.decode(stored, Base64.NO_WRAP)
+            val payload = if (stored.startsWith("enc:")) stored.removePrefix("enc:") else stored
+            val bytes = Base64.decode(payload, Base64.NO_WRAP)
             val iv = bytes.copyOfRange(0, 12)
             val encrypted = bytes.copyOfRange(12, bytes.size)
             Cipher.getInstance(TRANSFORMATION).run {
@@ -58,7 +59,7 @@ object Prefs {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, secretKey())
         val packed = cipher.iv + cipher.doFinal(key.trim().toByteArray(Charsets.UTF_8))
-        sp(ctx).edit().putString(KEY_API_KEY, Base64.encodeToString(packed, Base64.NO_WRAP)).apply()
+        sp(ctx).edit().putString(KEY_API_KEY, "enc:" + Base64.encodeToString(packed, Base64.NO_WRAP)).apply()
     }
 
     fun getWakeWord(ctx: Context): String = RustBridge.nativeNormalize(sp(ctx).getString(KEY_WAKE_WORD, DEFAULT_WAKE_WORD).orEmpty()).ifEmpty { DEFAULT_WAKE_WORD }
