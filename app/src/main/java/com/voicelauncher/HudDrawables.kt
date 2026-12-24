@@ -7,6 +7,7 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
 
@@ -203,61 +204,71 @@ class HudButtonDrawable(
 }
 
 /**
- * HUD v2 listening card matching the refined cyan + amber reactor mockup:
- * - Chamfered dark translucent glass with double glowing cyan frame
- * - Top/bottom subtle center notches and slanted header hash bars (////  \\\\)
- * - Amber/gold vertical side rail accents and angled lower corner highlights
- * - Soft cyan-white top/bottom center flares
+ * HUD v2.1 listening card closely matching the cyan + amber reactor mockup:
+ * - Deep dark translucent glass with subtle internal cyan radial core glow
+ * - Stepped double-layer notched chamfered frame + layered neon cyan bloom
+ * - Bold cyan corner bevel brackets + crisp top/bottom center laser flares
+ * - Amber/gold vertical side rail accents + diagonal lower corner highlights
+ * - Slanted cyan header hash bars flanking "JARVIS • LISTENING"
  */
 class ProtocolCardDrawable(
     private val cornerCutPx: Float = 44f
 ) : Drawable() {
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val radialGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
     private val outerGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 20f
-        color = Color.parseColor("#2A00D8FF")
+        strokeWidth = 26f
+        color = Color.parseColor("#2E00D8FF")
     }
 
     private val midGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 7f
-        color = Color.parseColor("#6600E5FF")
+        strokeWidth = 10f
+        color = Color.parseColor("#7000E5FF")
     }
 
     private val crispBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 3f
-        color = Color.parseColor("#EE6FF0FF")
+        strokeWidth = 3.2f
+        color = Color.parseColor("#FF78F4FF")
     }
 
     private val innerBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 1.6f
-        color = Color.parseColor("#5500D0FF")
+        strokeWidth = 1.8f
+        color = Color.parseColor("#7A00D8FF")
+    }
+
+    private val bracketPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 6f
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        color = Color.parseColor("#FF80F6FF")
     }
 
     private val amberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 5.5f
+        strokeWidth = 6f
         strokeCap = Paint.Cap.ROUND
-        color = Color.parseColor("#EEFFB74D")
+        color = Color.parseColor("#FFFFB74D")
     }
 
     private val amberGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 14f
+        strokeWidth = 18f
         strokeCap = Paint.Cap.ROUND
-        color = Color.parseColor("#38FFA726")
+        color = Color.parseColor("#44FFA726")
     }
 
     private val hashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 4f
+        strokeWidth = 4.6f
         strokeCap = Paint.Cap.ROUND
-        color = Color.parseColor("#9900E5FF")
+        color = Color.parseColor("#CC00E5FF")
     }
 
     private val flarePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -275,74 +286,120 @@ class ProtocolCardDrawable(
         val w = right - left
         val h = bottom - top
         val c = cornerCutPx.coerceAtMost(w * 0.14f).coerceAtMost(h * 0.14f)
+        val cx = (left + right) / 2f
+        val cy = (top + bottom) / 2f
 
         fillPaint.shader = LinearGradient(
             left, top, right, bottom,
             intArrayOf(
-                Color.parseColor("#F0040E1A"),
-                Color.parseColor("#F408192A"),
-                Color.parseColor("#F0040E1A")
+                Color.parseColor("#F4020A14"),
+                Color.parseColor("#F7061524"),
+                Color.parseColor("#F4020A14")
             ),
             null,
             Shader.TileMode.CLAMP
         )
 
-        val outerPath = buildNotchedChamferPath(left, top, right, bottom, c)
-        val innerPath = buildChamferPath(
-            left + 12f,
-            top + 12f,
-            right - 12f,
-            bottom - 12f,
-            (c - 10f).coerceAtLeast(14f)
+        val outerPath = buildNotchedChamferPath(left, top, right, bottom, c, notchDepth = 16f)
+        val innerPath = buildNotchedChamferPath(
+            left + 14f,
+            top + 14f,
+            right - 14f,
+            bottom - 14f,
+            (c - 10f).coerceAtLeast(14f),
+            notchDepth = 10f
         )
 
         canvas.drawPath(outerPath, outerGlowPaint)
         canvas.drawPath(outerPath, fillPaint)
+
+        // Subtle cyan inner reactor atmosphere behind the J emblem
+        canvas.save()
+        canvas.clipPath(outerPath)
+        radialGlowPaint.shader = RadialGradient(
+            cx, cy - h * 0.04f, (w * 0.52f).coerceAtLeast(120f),
+            intArrayOf(
+                Color.parseColor("#3300C8FF"),
+                Color.parseColor("#140088CC"),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0f, 0.55f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(left, top, right, bottom, radialGlowPaint)
+        canvas.restore()
+        radialGlowPaint.shader = null
+
         canvas.drawPath(outerPath, midGlowPaint)
         canvas.drawPath(outerPath, crispBorderPaint)
         canvas.drawPath(innerPath, innerBorderPaint)
 
-        // Amber/gold side rail accents (mid-height left & right)
-        val cy = (top + bottom) / 2f
-        val railHalf = (h * 0.085f).coerceAtLeast(32f)
+        // Bold stepped cyan corner brackets
+        val arm = c * 1.15f
+        val bracketPath = Path().apply {
+            // Top-left
+            moveTo(left, top + arm)
+            lineTo(left, top + c)
+            lineTo(left + c, top)
+            lineTo(left + arm, top)
+            // Top-right
+            moveTo(right - arm, top)
+            lineTo(right - c, top)
+            lineTo(right, top + c)
+            lineTo(right, top + arm)
+            // Bottom-right
+            moveTo(right, bottom - arm)
+            lineTo(right, bottom - c)
+            lineTo(right - c, bottom)
+            lineTo(right - arm, bottom)
+            // Bottom-left
+            moveTo(left + arm, bottom)
+            lineTo(left + c, bottom)
+            lineTo(left, bottom - c)
+            lineTo(left, bottom - arm)
+        }
+        canvas.drawPath(bracketPath, outerGlowPaint)
+        canvas.drawPath(bracketPath, bracketPaint)
+
+        // Amber/gold vertical mid-side rail accents
+        val railHalf = (h * 0.095f).coerceAtLeast(36f)
         canvas.drawLine(left - 1f, cy - railHalf, left - 1f, cy + railHalf, amberGlowPaint)
         canvas.drawLine(left - 1f, cy - railHalf, left - 1f, cy + railHalf, amberPaint)
         canvas.drawLine(right + 1f, cy - railHalf, right + 1f, cy + railHalf, amberGlowPaint)
         canvas.drawLine(right + 1f, cy - railHalf, right + 1f, cy + railHalf, amberPaint)
 
-        // Amber lower-corner bevel accents
-        val bevelLen = c * 0.72f
-        canvas.drawLine(left + 4f, bottom - c - bevelLen * 0.3f, left + c * 0.65f, bottom - c * 0.35f, amberGlowPaint)
-        canvas.drawLine(left + 4f, bottom - c - bevelLen * 0.3f, left + c * 0.65f, bottom - c * 0.35f, amberPaint)
-        canvas.drawLine(right - 4f, bottom - c - bevelLen * 0.3f, right - c * 0.65f, bottom - c * 0.35f, amberGlowPaint)
-        canvas.drawLine(right - 4f, bottom - c - bevelLen * 0.3f, right - c * 0.65f, bottom - c * 0.35f, amberPaint)
+        // Amber diagonal lower-corner bevel accents
+        val bevelLen = c * 0.78f
+        canvas.drawLine(left + 4f, bottom - c - bevelLen * 0.28f, left + c * 0.68f, bottom - c * 0.30f, amberGlowPaint)
+        canvas.drawLine(left + 4f, bottom - c - bevelLen * 0.28f, left + c * 0.68f, bottom - c * 0.30f, amberPaint)
+        canvas.drawLine(right - 4f, bottom - c - bevelLen * 0.28f, right - c * 0.68f, bottom - c * 0.30f, amberGlowPaint)
+        canvas.drawLine(right - 4f, bottom - c - bevelLen * 0.28f, right - c * 0.68f, bottom - c * 0.30f, amberPaint)
 
-        // Slanted header hash bars flanking the title (////   \\\\)
-        val cx = (left + right) / 2f
-        val hashY1 = top + 34f
-        val hashY2 = top + 50f
+        // Slanted cyan header hash bars flanking the title (////   \\\\)
+        val hashY1 = top + 36f
+        val hashY2 = top + 53f
         for (i in 0 until 4) {
-            val lx = cx - w * 0.27f - i * 11f
-            canvas.drawLine(lx, hashY2, lx + 8f, hashY1, hashPaint)
-            val rx = cx + w * 0.27f + i * 11f
-            canvas.drawLine(rx, hashY2, rx - 8f, hashY1, hashPaint)
+            val lx = cx - w * 0.265f - i * 11.5f
+            canvas.drawLine(lx, hashY2, lx + 8.5f, hashY1, hashPaint)
+            val rx = cx + w * 0.265f + i * 11.5f
+            canvas.drawLine(rx, hashY2, rx - 8.5f, hashY1, hashPaint)
         }
 
         // Top & bottom center cyan-white laser flares
-        val flareHalf = (w * 0.24f).coerceAtLeast(80f)
+        val flareHalf = (w * 0.25f).coerceAtLeast(86f)
         drawCenterFlare(canvas, cx, top, flareHalf)
         drawCenterFlare(canvas, cx, bottom, flareHalf)
     }
 
     private fun drawCenterFlare(canvas: Canvas, cx: Float, y: Float, halfWidth: Float) {
-        flarePaint.strokeWidth = 15f
+        flarePaint.strokeWidth = 17f
         flarePaint.shader = LinearGradient(
             cx - halfWidth, y, cx + halfWidth, y,
             intArrayOf(
                 Color.TRANSPARENT,
-                Color.parseColor("#5500D8FF"),
-                Color.parseColor("#DD7DF6FF"),
-                Color.parseColor("#5500D8FF"),
+                Color.parseColor("#6600D8FF"),
+                Color.parseColor("#EE88F8FF"),
+                Color.parseColor("#6600D8FF"),
                 Color.TRANSPARENT
             ),
             floatArrayOf(0f, 0.28f, 0.5f, 0.72f, 1f),
@@ -350,7 +407,7 @@ class ProtocolCardDrawable(
         )
         canvas.drawLine(cx - halfWidth, y, cx + halfWidth, y, flarePaint)
 
-        flarePaint.strokeWidth = 3.5f
+        flarePaint.strokeWidth = 4f
         flarePaint.shader = LinearGradient(
             cx - halfWidth * 0.45f, y, cx + halfWidth * 0.45f, y,
             intArrayOf(Color.TRANSPARENT, Color.WHITE, Color.TRANSPARENT),
@@ -361,24 +418,31 @@ class ProtocolCardDrawable(
         flarePaint.shader = null
     }
 
-    private fun buildNotchedChamferPath(left: Float, top: Float, right: Float, bottom: Float, c: Float): Path {
+    private fun buildNotchedChamferPath(
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        c: Float,
+        notchDepth: Float
+    ): Path {
         val midX = (left + right) / 2f
-        val notchHalf = ((right - left) * 0.19f).coerceAtLeast(52f)
-        val notchDepth = 12f
+        val notchHalf = ((right - left) * 0.20f).coerceAtLeast(52f)
+        val stepW = 18f
         return Path().apply {
             moveTo(left + c, top)
-            lineTo(midX - notchHalf - 16f, top)
+            lineTo(midX - notchHalf - stepW, top)
             lineTo(midX - notchHalf, top + notchDepth)
             lineTo(midX + notchHalf, top + notchDepth)
-            lineTo(midX + notchHalf + 16f, top)
+            lineTo(midX + notchHalf + stepW, top)
             lineTo(right - c, top)
             lineTo(right, top + c)
             lineTo(right, bottom - c)
             lineTo(right - c, bottom)
-            lineTo(midX + notchHalf + 16f, bottom)
+            lineTo(midX + notchHalf + stepW, bottom)
             lineTo(midX + notchHalf, bottom - notchDepth)
             lineTo(midX - notchHalf, bottom - notchDepth)
-            lineTo(midX - notchHalf - 16f, bottom)
+            lineTo(midX - notchHalf - stepW, bottom)
             lineTo(left + c, bottom)
             lineTo(left, bottom - c)
             lineTo(left, top + c)
@@ -386,25 +450,14 @@ class ProtocolCardDrawable(
         }
     }
 
-    private fun buildChamferPath(left: Float, top: Float, right: Float, bottom: Float, c: Float): Path =
-        Path().apply {
-            moveTo(left + c, top)
-            lineTo(right - c, top)
-            lineTo(right, top + c)
-            lineTo(right, bottom - c)
-            lineTo(right - c, bottom)
-            lineTo(left + c, bottom)
-            lineTo(left, bottom - c)
-            lineTo(left, top + c)
-            close()
-        }
-
     override fun setAlpha(alpha: Int) {
         fillPaint.alpha = alpha
+        radialGlowPaint.alpha = alpha
         outerGlowPaint.alpha = alpha
         midGlowPaint.alpha = alpha
         crispBorderPaint.alpha = alpha
         innerBorderPaint.alpha = alpha
+        bracketPaint.alpha = alpha
         amberPaint.alpha = alpha
         amberGlowPaint.alpha = alpha
         hashPaint.alpha = alpha
@@ -414,6 +467,7 @@ class ProtocolCardDrawable(
     override fun setColorFilter(colorFilter: ColorFilter?) {
         fillPaint.colorFilter = colorFilter
         crispBorderPaint.colorFilter = colorFilter
+        bracketPaint.colorFilter = colorFilter
         amberPaint.colorFilter = colorFilter
     }
 

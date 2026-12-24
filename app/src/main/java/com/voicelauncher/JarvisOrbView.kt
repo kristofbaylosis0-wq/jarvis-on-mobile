@@ -3,6 +3,7 @@ package com.voicelauncher
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
@@ -17,11 +18,11 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Stark-HUD Arc Reactor orb (v2) with:
- * - Glowing plasma-blue core (or neon geometric 'J' emblem when showJEmblem = true)
- * - Tilted glowing cyan orbital ellipse sweeping across the reactor ring
- * - Thick segmented cyan reactor blocks + counter-rotating amber/gold accent arcs
- * - 96-tick outer calibration ring & diagonal crosshair callouts
+ * Stark-HUD Arc Reactor orb (v2.1) closely matching the listening mockup:
+ * - Sharp angular beveled hollow 'J' reactor emblem (NO top crossbar) when showJEmblem = true
+ * - Brighter 8-block segmented cyan reactor ring + crisp double inner rings
+ * - Thin tilted cyan orbital ellipse with traveling bright glint dot
+ * - Optional horizontal waveform wings for Chat hero usage
  */
 class JarvisOrbView @JvmOverloads constructor(
     context: Context,
@@ -59,30 +60,32 @@ class JarvisOrbView @JvmOverloads constructor(
     }
     private val diagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 1.6f
-        color = Color.parseColor("#6600D8FF")
+        strokeWidth = 1.4f
+        color = Color.parseColor("#5500D8FF")
     }
     private val orbitGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 8f
+        strokeWidth = 9f
         color = Color.parseColor("#4400E5FF")
     }
     private val orbitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 2.6f
-        color = Color.parseColor("#EE7AF6FF")
+        strokeWidth = 2.4f
+        color = Color.parseColor("#EE8AF8FF")
+    }
+    private val jFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
     }
     private val jGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeJoin = Paint.Join.MITER
-        strokeCap = Paint.Cap.ROUND
-        color = Color.parseColor("#8800D8FF")
+        strokeCap = Paint.Cap.SQUARE
+        color = Color.parseColor("#8800DCFF")
     }
     private val jStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeJoin = Paint.Join.MITER
-        strokeCap = Paint.Cap.ROUND
-        color = Color.parseColor("#FFE8FCFF")
+        strokeCap = Paint.Cap.SQUARE
     }
 
     fun setAmplitude(level: Float) {
@@ -152,7 +155,7 @@ class JarvisOrbView @JvmOverloads constructor(
 
         val cx = w / 2f
         val cy = h / 2f
-        val baseR = min(w, h) * if (fullHudMode && showHorizontalWings) 0.34f else 0.42f
+        val baseR = min(w, h) * if (fullHudMode && showHorizontalWings) 0.34f else 0.43f
 
         val t = SystemClock.uptimeMillis() * 0.001f
         smoothLevel += (targetLevel - smoothLevel) * 0.18f
@@ -161,65 +164,84 @@ class JarvisOrbView @JvmOverloads constructor(
             isSpeaking -> 1.6f
             else -> 1.0f + pitchFactor * 0.25f
         }
-        val amp = (0.14f + smoothLevel * 0.86f).coerceIn(0.14f, 1.0f)
+        val amp = (0.16f + smoothLevel * 0.84f).coerceIn(0.16f, 1.0f)
 
         val cyan = Color.parseColor("#FF00E5FF")
-        val lightCyan = Color.parseColor("#FFB5F8FF")
+        val lightCyan = Color.parseColor("#FFC8FAFF")
         val deepCyan = Color.parseColor("#6600A8CC")
         val amber = Color.parseColor("#FFFFB74D")
-        val softAmber = Color.parseColor("#99FFA726")
 
-        // Subtle radial ambient bloom
+        // Subtle radial ambient bloom behind the reactor
         corePaint.shader = RadialGradient(
-            cx, cy, baseR * 1.12f,
+            cx, cy, baseR * 1.18f,
             intArrayOf(
-                Color.argb((110 + 70 * amp).toInt(), 0, 212, 255),
-                Color.argb(44, 0, 140, 220),
+                Color.argb((120 + 65 * amp).toInt(), 0, 212, 255),
+                Color.argb(46, 0, 136, 218),
                 Color.TRANSPARENT
             ),
-            floatArrayOf(0f, 0.45f, 1f),
+            floatArrayOf(0f, 0.46f, 1f),
             Shader.TileMode.CLAMP
         )
-        canvas.drawCircle(cx, cy, baseR * 1.12f, corePaint)
+        canvas.drawCircle(cx, cy, baseR * 1.18f, corePaint)
 
-        // Outer diagonal HUD ticks
+        // Subtle crosshair + diagonal ticks
         if (fullHudMode) {
-            val innerD = baseR * 0.96f
-            val outerD = baseR * 1.14f
+            val innerD = baseR * 0.94f
+            val outerD = baseR * 1.12f
             for (deg in floatArrayOf(45f, 135f, 225f, 315f)) {
                 val rad = Math.toRadians(deg.toDouble())
-                val x1 = cx + cos(rad).toFloat() * innerD
-                val y1 = cy + sin(rad).toFloat() * innerD
-                val x2 = cx + cos(rad).toFloat() * outerD
-                val y2 = cy + sin(rad).toFloat() * outerD
-                canvas.drawLine(x1, y1, x2, y2, diagPaint)
+                canvas.drawLine(
+                    cx + cos(rad).toFloat() * innerD,
+                    cy + sin(rad).toFloat() * innerD,
+                    cx + cos(rad).toFloat() * outerD,
+                    cy + sin(rad).toFloat() * outerD,
+                    diagPaint
+                )
             }
         }
 
-        // Thick segmented cyan reactor blocks (arc-reactor ring from mockup)
+        // Bright 8-block segmented cyan reactor ring (stronger glow matching mockup)
         val rBlocks = baseR * 0.78f
         oval.set(cx - rBlocks, cy - rBlocks, cx + rBlocks, cy + rBlocks)
-        val blockRot = (t * 18f * speedMul) % 360f
-        ringPaint.strokeWidth = (baseR * 0.105f).coerceAtLeast(6f)
+        val blockRot = (t * 14f * speedMul) % 360f
+        val blockStroke = (baseR * 0.105f).coerceAtLeast(7f)
+
+        // Soft bloom behind segmented blocks
+        ringPaint.strokeWidth = blockStroke * 1.75f
+        for (i in 0 until 8) {
+            val start = blockRot + i * 45f
+            ringPaint.color = Color.argb((38 + 28 * amp).toInt(), 0, 220, 255)
+            canvas.drawArc(oval, start, 30f, false, ringPaint)
+        }
+
+        // Crisp segmented reactor blocks
+        ringPaint.strokeWidth = blockStroke
         for (i in 0 until 8) {
             val start = blockRot + i * 45f
             ringPaint.color = if (i % 2 == 0) {
-                Color.argb((115 + 90 * amp).toInt(), 0, 216, 255)
+                Color.argb((185 + 65 * amp).toInt().coerceAtMost(255), 0, 228, 255)
             } else {
-                Color.argb((65 + 60 * amp).toInt(), 0, 168, 220)
+                Color.argb((105 + 75 * amp).toInt().coerceAtMost(255), 0, 180, 232)
             }
-            canvas.drawArc(oval, start, 31f, false, ringPaint)
+            canvas.drawArc(oval, start, 30f, false, ringPaint)
         }
 
+        // Outer hairline ring hugging the blocks
+        val rOuterHair = baseR * 0.89f
+        oval.set(cx - rOuterHair, cy - rOuterHair, cx + rOuterHair, cy + rOuterHair)
+        ringPaint.strokeWidth = (baseR * 0.012f).coerceAtLeast(1.4f)
+        ringPaint.color = Color.parseColor("#8800E0FF")
+        canvas.drawArc(oval, 0f, 360f, false, ringPaint)
+
         // 96-tick outer calibration ring
-        val tickR = baseR * 0.98f
-        tickPaint.strokeWidth = (baseR * 0.011f).coerceAtLeast(1.2f)
+        val tickR = baseR * 0.99f
+        tickPaint.strokeWidth = (baseR * 0.01f).coerceAtLeast(1.2f)
         for (i in 0 until 96) {
-            val angle = Math.toRadians((i * 3.75) - (t * 5.0 * speedMul))
+            val angle = Math.toRadians((i * 3.75) - (t * 4.5 * speedMul))
             val isMajor = i % 8 == 0
-            val len = if (isMajor) baseR * 0.08f else baseR * 0.038f
+            val len = if (isMajor) baseR * 0.072f else baseR * 0.032f
             tickPaint.color = when {
-                isMajor && (i % 16 == 0) -> amber
+                isMajor && (i % 24 == 0) -> amber
                 isMajor -> lightCyan
                 else -> deepCyan
             }
@@ -232,20 +254,25 @@ class JarvisOrbView @JvmOverloads constructor(
             )
         }
 
-        // Counter-rotating inner crisp rings (cyan + amber)
-        val rArcMid = baseR * 0.62f
-        oval.set(cx - rArcMid, cy - rArcMid, cx + rArcMid, cy + rArcMid)
-        val rot2 = (-t * 42f * speedMul) % 360f
-        ringPaint.strokeWidth = (baseR * 0.024f).coerceAtLeast(2f)
-        ringPaint.color = lightCyan
-        canvas.drawArc(oval, rot2, 128f, false, ringPaint)
-        canvas.drawArc(oval, rot2 + 172f, 92f, false, ringPaint)
-        ringPaint.color = softAmber
-        canvas.drawArc(oval, rot2 + 288f, 44f, false, ringPaint)
+        // Double crisp inner concentric cyan rings framing the J emblem
+        val rInnerOuter = baseR * 0.62f
+        val rInnerInner = baseR * 0.56f
+        val rot2 = (-t * 36f * speedMul) % 360f
 
-        // Audio-reactive circular ticks (subtle in J-emblem mode, bolder otherwise)
+        oval.set(cx - rInnerOuter, cy - rInnerOuter, cx + rInnerOuter, cy + rInnerOuter)
+        ringPaint.strokeWidth = (baseR * 0.022f).coerceAtLeast(2.2f)
+        ringPaint.color = Color.parseColor("#EE7DF6FF")
+        canvas.drawArc(oval, rot2, 155f, false, ringPaint)
+        canvas.drawArc(oval, rot2 + 185f, 140f, false, ringPaint)
+
+        oval.set(cx - rInnerInner, cy - rInnerInner, cx + rInnerInner, cy + rInnerInner)
+        ringPaint.strokeWidth = (baseR * 0.014f).coerceAtLeast(1.4f)
+        ringPaint.color = Color.parseColor("#AA00D4FF")
+        canvas.drawArc(oval, 0f, 360f, false, ringPaint)
+
+        // Audio-reactive circular ticks (hidden in J-emblem mode for cleaner mockup fidelity)
         if (!showJEmblem) {
-            val waveBaseR = baseR * 0.50f
+            val waveBaseR = baseR * 0.49f
             val barCount = 52
             val bars = externalBars
             wavePaint.strokeWidth = (baseR * 0.015f).coerceAtLeast(1.6f)
@@ -269,9 +296,9 @@ class JarvisOrbView @JvmOverloads constructor(
             }
         }
 
-        // Center: Glowing geometric 'J' emblem OR plasma orb core
+        // Center: sharp angular beveled 'J' reactor emblem OR glowing plasma orb core
         if (showJEmblem) {
-            drawNeonJ(canvas, cx, cy, baseR * 0.52f, amp)
+            drawAngularReactorJ(canvas, cx, cy, baseR * 0.46f, amp)
         } else {
             val coreR = baseR * (0.31f + 0.04f * sin(t * 4.0f) + 0.04f * amp)
             corePaint.shader = RadialGradient(
@@ -294,28 +321,27 @@ class JarvisOrbView @JvmOverloads constructor(
             canvas.drawArc(oval, t * 75f + 180f, 105f, false, ringPaint)
         }
 
-        // Tilted glowing cyan orbital ellipse sweeping diagonally across the reactor
+        // Tilted thin glowing cyan orbital ellipse sweeping diagonally across the reactor
         if (fullHudMode) {
             canvas.save()
-            canvas.rotate(-22f + sin(t * 0.7f) * 3f, cx, cy)
-            val rx = baseR * 1.18f
-            val ry = baseR * 0.36f
+            canvas.rotate(-24f + sin(t * 0.65f) * 2.5f, cx, cy)
+            val rx = baseR * 1.16f
+            val ry = baseR * 0.34f
             oval.set(cx - rx, cy - ry, cx + rx, cy + ry)
-            orbitGlowPaint.alpha = (55 + 55 * amp).toInt().coerceIn(40, 120)
+            orbitGlowPaint.alpha = (60 + 55 * amp).toInt().coerceIn(45, 130)
             canvas.drawOval(oval, orbitGlowPaint)
             canvas.drawOval(oval, orbitPaint)
 
-            // Moving bright glint dot along orbital ellipse
-            val glintAngle = t * 1.65f * speedMul
+            val glintAngle = t * 1.55f * speedMul
             val gx = cx + cos(glintAngle) * rx
             val gy = cy + sin(glintAngle) * ry
             corePaint.shader = RadialGradient(
-                gx, gy, 16f,
+                gx, gy, 18f,
                 intArrayOf(Color.WHITE, cyan, Color.TRANSPARENT),
-                floatArrayOf(0f, 0.4f, 1f),
+                floatArrayOf(0f, 0.38f, 1f),
                 Shader.TileMode.CLAMP
             )
-            canvas.drawCircle(gx, gy, 16f, corePaint)
+            canvas.drawCircle(gx, gy, 18f, corePaint)
             canvas.restore()
         }
 
@@ -332,28 +358,60 @@ class JarvisOrbView @JvmOverloads constructor(
         }
     }
 
-    private fun drawNeonJ(canvas: Canvas, cx: Float, cy: Float, s: Float, amp: Float) {
+    /**
+     * Sharp, angular, beveled futuristic 'J' contour matching the listening mockup:
+     * NO top crossbar, crisp diagonal cut corners, translucent cyan glass fill,
+     * neon outer halo, and crisp white-cyan bevel rim.
+     */
+    private fun drawAngularReactorJ(canvas: Canvas, cx: Float, cy: Float, s: Float, amp: Float) {
         jPath.reset()
-        // Bold futuristic chamfered 'J'
-        jPath.moveTo(cx - s * 0.14f, cy - s * 0.78f)
-        jPath.lineTo(cx + s * 0.52f, cy - s * 0.78f)
-        jPath.moveTo(cx + s * 0.24f, cy - s * 0.78f)
-        jPath.lineTo(cx + s * 0.24f, cy + s * 0.42f)
-        jPath.lineTo(cx - s * 0.08f, cy + s * 0.74f)
-        jPath.lineTo(cx - s * 0.46f, cy + s * 0.56f)
-        jPath.lineTo(cx - s * 0.54f, cy + s * 0.28f)
+        // Outer polygon traced clockwise — no flat T-bar cap
+        jPath.moveTo(cx + s * 0.06f, cy - s * 0.80f) // top-left of vertical stem
+        jPath.lineTo(cx + s * 0.48f, cy - s * 0.80f) // top-right of stem
+        jPath.lineTo(cx + s * 0.48f, cy + s * 0.42f) // outer right down
+        jPath.lineTo(cx + s * 0.14f, cy + s * 0.78f) // outer bottom-right chamfer
+        jPath.lineTo(cx - s * 0.30f, cy + s * 0.78f) // outer bottom flat
+        jPath.lineTo(cx - s * 0.54f, cy + s * 0.54f) // outer left hook chamfer
+        jPath.lineTo(cx - s * 0.34f, cy + s * 0.34f) // hook top edge
+        jPath.lineTo(cx - s * 0.20f, cy + s * 0.48f) // inner hook base
+        jPath.lineTo(cx + s * 0.00f, cy + s * 0.48f) // inner bottom flat
+        jPath.lineTo(cx + s * 0.14f, cy + s * 0.32f) // inner right chamfer
+        jPath.lineTo(cx + s * 0.14f, cy - s * 0.62f) // inner stem right edge up
+        jPath.lineTo(cx + s * 0.06f, cy - s * 0.62f) // slight angular serif notch
+        jPath.close()
 
-        val thick = (s * 0.22f).coerceAtLeast(10f)
-        jGlowPaint.strokeWidth = thick * (1.75f + amp * 0.28f)
-        jGlowPaint.color = Color.argb((125 + 75 * amp).toInt(), 0, 218, 255)
+        // Translucent cyan holographic glass fill
+        jFillPaint.shader = LinearGradient(
+            cx - s * 0.5f, cy - s * 0.8f,
+            cx + s * 0.5f, cy + s * 0.8f,
+            intArrayOf(
+                Color.argb((125 + 45 * amp).toInt(), 120, 245, 255),
+                Color.argb((75 + 40 * amp).toInt(), 0, 175, 235),
+                Color.argb((115 + 40 * amp).toInt(), 0, 224, 255)
+            ),
+            null,
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawPath(jPath, jFillPaint)
+        jFillPaint.shader = null
+
+        // Multi-pass neon cyan outer glow
+        val baseStroke = (s * 0.06f).coerceAtLeast(2.4f)
+        jGlowPaint.strokeWidth = baseStroke * (4.6f + amp * 1.1f)
+        jGlowPaint.color = Color.argb((80 + 55 * amp).toInt(), 0, 214, 255)
         canvas.drawPath(jPath, jGlowPaint)
 
-        jStrokePaint.strokeWidth = thick * 0.85f
-        jStrokePaint.color = Color.parseColor("#FF00D8FF")
+        jGlowPaint.strokeWidth = baseStroke * 2.4f
+        jGlowPaint.color = Color.argb((155 + 65 * amp).toInt(), 0, 235, 255)
+        canvas.drawPath(jPath, jGlowPaint)
+
+        // Crisp cyan rim + bright white-cyan core highlight
+        jStrokePaint.strokeWidth = baseStroke * 1.1f
+        jStrokePaint.color = Color.parseColor("#FF58F2FF")
         canvas.drawPath(jPath, jStrokePaint)
 
-        jStrokePaint.strokeWidth = thick * 0.34f
-        jStrokePaint.color = Color.parseColor("#FFF0FDFF")
+        jStrokePaint.strokeWidth = baseStroke * 0.45f
+        jStrokePaint.color = Color.parseColor("#FFF4FEFF")
         canvas.drawPath(jPath, jStrokePaint)
     }
 
