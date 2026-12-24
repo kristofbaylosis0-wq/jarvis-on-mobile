@@ -1,6 +1,7 @@
 package com.voicelauncher
 
 import android.content.Context
+import android.content.Intent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -83,7 +84,7 @@ object JarvisAgent {
                 val argsRaw = fn.optString("arguments", "{}")
                 val args = try { JSONObject(argsRaw) } catch (_: Throwable) { JSONObject() }
 
-                ChatStore.add("tool", "→ $name($argsRaw)")
+                ChatStore.add("tool", "→ $name")
                 val result = executeTool(context, name, args)
                 conversation.put(
                     JSONObject()
@@ -141,11 +142,18 @@ object JarvisAgent {
                 }
             }
             "play_music" -> {
-                val query = args.optString("query")
-                val ok = ShizukuHelper.runShell(
-                    "am start -a android.media.action.MEDIA_PLAY_FROM_SEARCH -e query \"${query.replace("\"", "")}\""
-                ).first == 0
-                "{\"ok\":$ok,\"query\":\"${query.replace("\"", "")}\"}"
+                val query = args.optString("query").trim().take(200)
+                if (query.isBlank()) return JSONObject().put("ok", false).put("error", "Search query is empty").toString()
+                val ok = try {
+                    val intent = Intent("android.media.action.MEDIA_PLAY_FROM_SEARCH")
+                        .putExtra("query", query)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(intent)
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+                JSONObject().put("ok", ok).put("query", query).toString()
             }
             "close_app" -> {
                 val appName = args.optString("app_name")
@@ -188,9 +196,11 @@ object JarvisAgent {
                 "{\"ok\":$ok}"
             }
             "shizuku_shell" -> {
-                val cmd = args.optString("command")
-                val (code, out) = ShizukuHelper.runShell(cmd)
-                JSONObject().put("exit_code", code).put("output", out.take(1000)).toString()
+                // Arbitrary model-provided shell commands stay disabled until a native
+                // confirmation flow and strict command policy are implemented.
+                JSONObject().put("ok", false)
+                    .put("error", "Arbitrary shell commands are disabled for safety.")
+                    .toString()
             }
             else -> "{\"ok\":false,\"error\":\"Unknown tool: $name\"}"
         }
