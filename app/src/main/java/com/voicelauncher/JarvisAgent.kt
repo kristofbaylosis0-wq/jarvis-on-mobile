@@ -14,7 +14,7 @@ import java.net.URL
 
 object JarvisAgent {
 
-    private const val MAX_TOOL_STEPS = 8
+    private const val MAX_TOOL_STEPS = 50
 
     suspend fun handleUserRequest(context: Context, userText: String) = withContext(Dispatchers.IO) {
         ChatStore.add("user", userText)
