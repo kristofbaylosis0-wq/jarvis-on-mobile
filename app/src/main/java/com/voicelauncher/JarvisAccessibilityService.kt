@@ -99,17 +99,15 @@ class JarvisAccessibilityService : AccessibilityService() {
     }
 
     fun clickNode(id: Int): Boolean {
-        val target = findSnapshotNode(id) ?: return false
-        var current: AccessibilityNodeInfo? = target
-        return try {
-            var depth = 0
-            while (current != null && !current.isClickable && current.parent != null && depth++ < 4) {
-                val parent = current.parent
-                current.recycle()
-                current = parent
-            }
-            current?.performAction(AccessibilityNodeInfo.ACTION_CLICK) ?: false
-        } finally { current?.recycle(); if (current !== target) target.recycle() }
+        var current = findSnapshotNode(id) ?: return false
+        val owned = mutableListOf<AccessibilityNodeInfo>()
+        var depth = 0
+        while (!current.isClickable && current.parent != null && depth++ < 4) {
+            owned.add(current)
+            current = current.parent ?: break
+        }
+        return try { current.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
+        finally { owned.forEach { it.recycle() }; current.recycle() }
     }
 
     fun typeText(id: Int, text: String): Boolean {
