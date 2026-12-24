@@ -60,6 +60,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnToggleWake: TextView
     private lateinit var btnToggleVoiceReply: TextView
     private lateinit var btnDownloadModel: TextView
+    private lateinit var btnDownloadModelMulti: TextView
 
     private lateinit var etMcpName: EditText
     private lateinit var etMcpUrl: EditText
@@ -132,6 +133,7 @@ class MainActivity : AppCompatActivity() {
         btnToggleWake = findViewById(R.id.btnToggleWake)
         btnToggleVoiceReply = findViewById(R.id.btnToggleVoiceReply)
         btnDownloadModel = findViewById(R.id.btnDownloadModel)
+        btnDownloadModelMulti = findViewById(R.id.btnDownloadModelMulti)
 
         etMcpName = findViewById(R.id.etMcpName)
         etMcpUrl = findViewById(R.id.etMcpUrl)
@@ -244,27 +246,35 @@ class MainActivity : AppCompatActivity() {
         btnToggleWake.setOnClickListener { toggleListenerAction() }
         findViewById<ImageView>(R.id.btnMicQuick).setOnClickListener { toggleListenerAction() }
 
-        btnDownloadModel.setOnClickListener {
-            btnDownloadModel.isEnabled = false
-            btnDownloadModel.alpha = 0.55f
-            lifecycleScope.launch {
-                val res = ModelManager.downloadAndExtract(this@MainActivity) { msg ->
-                    runOnUiThread { tvModelStatus.text = "● Offline voice model: $msg" }
-                }
-                if (res.isFailure) {
-                    tvModelStatus.text = "○ Download failed: ${res.exceptionOrNull()?.message}"
-                    btnDownloadModel.isEnabled = true
-                    btnDownloadModel.alpha = 1f
-                } else {
-                    refreshStatuses()
-                }
-            }
-        }
+        btnDownloadModel.setOnClickListener { startModelDownload(ModelManager.WhisperVariant.EN) }
+        btnDownloadModelMulti.setOnClickListener { startModelDownload(ModelManager.WhisperVariant.MULTI) }
 
         Shizuku.addRequestPermissionResultListener(shizukuPermListener)
         observeFlows()
         refreshStatuses()
         handleOAuthCallbackIfPresent(intent)
+    }
+
+    private fun startModelDownload(variant: ModelManager.WhisperVariant) {
+        btnDownloadModel.isEnabled = false
+        btnDownloadModelMulti.isEnabled = false
+        btnDownloadModel.alpha = 0.55f
+        btnDownloadModelMulti.alpha = 0.55f
+        lifecycleScope.launch {
+            val res = ModelManager.downloadAndExtract(this@MainActivity, variant) { msg ->
+                runOnUiThread { tvModelStatus.text = "● Offline voice model: $msg" }
+            }
+            if (res.isFailure) {
+                tvModelStatus.text = "○ Download failed: ${res.exceptionOrNull()?.message}"
+                tvModelStatus.setTextColor(Color.parseColor("#94A3B8"))
+                btnDownloadModel.isEnabled = true
+                btnDownloadModelMulti.isEnabled = true
+                btnDownloadModel.alpha = 1f
+                btnDownloadModelMulti.alpha = 1f
+            } else {
+                refreshStatuses()
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -312,6 +322,7 @@ class MainActivity : AppCompatActivity() {
             R.id.btnSaveWakeWord,
             R.id.btnOverlayPerm,
             R.id.btnToggleVoiceReply,
+            R.id.btnDownloadModelMulti,
             R.id.btnAddMcpServer
         )
         for (id in secondaryBtns) {
@@ -471,12 +482,38 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshStatuses() {
-        val modelOk = ModelManager.isModelReady(this)
-        tvModelStatus.text = if (modelOk) "● Offline voice model: Ready (zero chime)" else "○ Offline voice model: Not downloaded"
+        val d = resources.displayMetrics.density
+        val selected = ModelManager.getSelectedVariant(this)
+        val voskOk = ModelManager.isVoskReady(this)
+        val enReady = voskOk && ModelManager.isVariantReady(this, ModelManager.WhisperVariant.EN)
+        val multiReady = voskOk && ModelManager.isVariantReady(this, ModelManager.WhisperVariant.MULTI)
+        val modelOk = if (selected == ModelManager.WhisperVariant.EN) enReady else multiReady
+
+        tvModelStatus.text = if (modelOk) {
+            "● Offline voice model: Ready (${selected.label})"
+        } else {
+            "○ Offline voice model: Not downloaded"
+        }
         tvModelStatus.setTextColor(Color.parseColor(if (modelOk) "#4ADE80" else "#94A3B8"))
-        btnDownloadModel.isEnabled = !modelOk
-        btnDownloadModel.alpha = if (modelOk) 0.55f else 1f
-        btnDownloadModel.text = if (modelOk) "Ready" else "Download Offline Model (~415 MB)"
+
+        val enActive = enReady && selected == ModelManager.WhisperVariant.EN
+        val multiActive = multiReady && selected == ModelManager.WhisperVariant.MULTI
+
+        btnDownloadModel.isEnabled = !enActive
+        btnDownloadModel.alpha = if (enActive) 0.6f else 1f
+        btnDownloadModel.text = if (enActive) "English-only ✓" else "English-only (~1 GB)"
+        btnDownloadModel.background = HudButtonDrawable(
+            cornerCutPx = 10f * d,
+            primary = !enActive && !multiActive
+        )
+
+        btnDownloadModelMulti.isEnabled = !multiActive
+        btnDownloadModelMulti.alpha = if (multiActive) 0.6f else 1f
+        btnDownloadModelMulti.text = if (multiActive) "Multilingual ✓" else "Multilingual (~1 GB)"
+        btnDownloadModelMulti.background = HudButtonDrawable(
+            cornerCutPx = 10f * d,
+            primary = false
+        )
 
         val overlayOk = Settings.canDrawOverlays(this)
         tvOverlayStatus.text = if (overlayOk) "● Enabled" else "● Optional"
