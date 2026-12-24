@@ -223,7 +223,16 @@ object JarvisAgent {
                 payload.put("tool_choice", "auto")
             }
 
-            conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
+            val endpoint = URL(apiUrl)
+            val loopbackHttp = endpoint.protocol == "http" &&
+                endpoint.host.lowercase() in setOf("localhost", "127.0.0.1", "::1")
+            require(endpoint.protocol == "https" || loopbackHttp) {
+                "AI endpoint must use HTTPS (HTTP is allowed only for localhost)."
+            }
+            require(endpoint.userInfo == null) { "Credentials must not be embedded in the endpoint URL." }
+
+            conn = (endpoint.openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
                 requestMethod = "POST"
                 connectTimeout = 20_000
                 readTimeout = 45_000
