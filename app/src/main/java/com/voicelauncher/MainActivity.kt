@@ -476,7 +476,7 @@ class MainActivity : AppCompatActivity() {
         tvModelStatus.setTextColor(Color.parseColor(if (modelOk) "#4ADE80" else "#94A3B8"))
         btnDownloadModel.isEnabled = !modelOk
         btnDownloadModel.alpha = if (modelOk) 0.55f else 1f
-        btnDownloadModel.text = if (modelOk) "Ready" else "Download Offline Model (~200 MB)"
+        btnDownloadModel.text = if (modelOk) "Ready" else "Download Offline Model (~415 MB)"
 
         val overlayOk = Settings.canDrawOverlays(this)
         tvOverlayStatus.text = if (overlayOk) "● Enabled" else "● Optional"
