@@ -36,7 +36,6 @@ import rikka.shizuku.Shizuku
 class MainActivity : AppCompatActivity() {
 
     private lateinit var rootLayout: View
-    private lateinit var headerOrb: JarvisOrbView
     private lateinit var heroOrb: JarvisOrbView
     private lateinit var tvHeaderSubtitle: TextView
     private lateinit var btnTabChat: TextView
@@ -49,10 +48,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etChatInput: EditText
 
     private lateinit var tvListenerStatus: TextView
-    private lateinit var tvModelStatus: TextView
+    private lateinit var tvSetupWakeBadge: TextView
     private lateinit var tvOverlayStatus: TextView
-    private lateinit var tvShizukuStatus: TextView
-    private lateinit var tvAccessStatus: TextView
+    private lateinit var tvModelStatus: TextView
+    private lateinit var capabilityRowsContainer: LinearLayout
+
     private lateinit var etWakeWord: EditText
     private lateinit var etApiUrl: EditText
     private lateinit var etModel: EditText
@@ -61,12 +61,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnToggleVoiceReply: TextView
     private lateinit var btnDownloadModel: TextView
 
+    private lateinit var etMcpName: EditText
+    private lateinit var etMcpUrl: EditText
+    private lateinit var etMcpToken: EditText
+    private lateinit var tvMcpBadge: TextView
+    private lateinit var mcpServersContainer: LinearLayout
+    private lateinit var mcpAllowlistContainer: LinearLayout
+
     private val permLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { refreshStatuses() }
 
-    private val shizukuPermListener = Shizuku.OnRequestPermissionResultListener { code, _ ->
-        if (code == ShizukuHelper.REQUEST_CODE) runOnUiThread { refreshStatuses() }
+    private val shizukuPermListener = Shizuku.OnRequestPermissionResultListener { _, _ ->
+        runOnUiThread { refreshStatuses() }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -79,6 +86,15 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
         JarvisSpeaker.init(this)
 
+        // Wire the Stark-HUD MCP PERMISSION dialog (fail-closed if activity finishes)
+        McpApprovalDialog.install(
+            activity = this,
+            onOpenSetup = {
+                selectTab(chat = false)
+                refreshStatuses()
+            }
+        )
+
         rootLayout = findViewById(R.id.rootLayout)
         ViewCompat.setOnApplyWindowInsetsListener(rootLayout) { v, insets ->
             val bars = insets.getInsets(
@@ -88,9 +104,11 @@ class MainActivity : AppCompatActivity() {
             insets
         }
 
-        headerOrb = findViewById(R.id.headerOrb)
         heroOrb = findViewById(R.id.heroOrb)
         heroOrb.fullHudMode = true
+        heroOrb.showHorizontalWings = false
+        heroOrb.showJEmblem = true
+
         tvHeaderSubtitle = findViewById(R.id.tvHeaderSubtitle)
         btnTabChat = findViewById(R.id.btnTabChat)
         btnTabSetup = findViewById(R.id.btnTabSetup)
@@ -102,10 +120,11 @@ class MainActivity : AppCompatActivity() {
         etChatInput = findViewById(R.id.etChatInput)
 
         tvListenerStatus = findViewById(R.id.tvListenerStatus)
-        tvModelStatus = findViewById(R.id.tvModelStatus)
+        tvSetupWakeBadge = findViewById(R.id.tvSetupWakeBadge)
         tvOverlayStatus = findViewById(R.id.tvOverlayStatus)
-        tvShizukuStatus = findViewById(R.id.tvShizukuStatus)
-        tvAccessStatus = findViewById(R.id.tvAccessStatus)
+        tvModelStatus = findViewById(R.id.tvModelStatus)
+        capabilityRowsContainer = findViewById(R.id.capabilityRowsContainer)
+
         etWakeWord = findViewById(R.id.etWakeWord)
         etApiUrl = findViewById(R.id.etApiUrl)
         etModel = findViewById(R.id.etModel)
@@ -114,7 +133,21 @@ class MainActivity : AppCompatActivity() {
         btnToggleVoiceReply = findViewById(R.id.btnToggleVoiceReply)
         btnDownloadModel = findViewById(R.id.btnDownloadModel)
 
+        etMcpName = findViewById(R.id.etMcpName)
+        etMcpUrl = findViewById(R.id.etMcpUrl)
+        etMcpToken = findViewById(R.id.etMcpToken)
+        tvMcpBadge = findViewById(R.id.tvMcpBadge)
+        mcpServersContainer = findViewById(R.id.mcpServersContainer)
+        mcpAllowlistContainer = findViewById(R.id.mcpAllowlistContainer)
+
+        // Bind the 4 Setup holographic emblem views (66006.jpg)
+        findViewById<HudEmblemView>(R.id.emblemWakeMic).emblemType = HudEmblemView.Type.MIC
+        findViewById<HudEmblemView>(R.id.emblemReactorJ).emblemType = HudEmblemView.Type.REACTOR_J
+        findViewById<HudEmblemView>(R.id.emblemBrain).emblemType = HudEmblemView.Type.BRAIN
+        findViewById<HudEmblemView>(R.id.emblemShield).emblemType = HudEmblemView.Type.SHIELD
+
         applyHudStyling()
+        selectTab(chat = true)
 
         btnTabChat.setOnClickListener { selectTab(chat = true) }
         btnTabSetup.setOnClickListener {
@@ -131,9 +164,6 @@ class MainActivity : AppCompatActivity() {
             val saved = Prefs.setWakeWord(this, etWakeWord.text.toString())
             etWakeWord.setText(saved)
             Toast.makeText(this, "Voice word set to \"$saved\" (live!)", Toast.LENGTH_SHORT).show()
-            if (ChatStore.isListening.value) {
-                ChatStore.setStatus("Listening silently for \"$saved\"")
-            }
         }
 
         btnToggleVoiceReply.setOnClickListener {
@@ -167,6 +197,10 @@ class MainActivity : AppCompatActivity() {
             Prefs.setModel(this, etModel.text.toString())
             Prefs.setApiKey(this, etApiKey.text.toString())
             Toast.makeText(this, "AI settings saved", Toast.LENGTH_SHORT).show()
+        }
+
+        findViewById<TextView>(R.id.btnAddMcpServer).setOnClickListener {
+            addMcpServerFromForm()
         }
 
         val sendAction = {
@@ -210,37 +244,6 @@ class MainActivity : AppCompatActivity() {
         btnToggleWake.setOnClickListener { toggleListenerAction() }
         findViewById<ImageView>(R.id.btnMicQuick).setOnClickListener { toggleListenerAction() }
 
-        findViewById<TextView>(R.id.btnMicPerms).setOnClickListener {
-            val perms = mutableListOf(Manifest.permission.RECORD_AUDIO)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                perms.add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-            permLauncher.launch(perms.toTypedArray())
-        }
-
-        findViewById<TextView>(R.id.btnAccessibility).setOnClickListener {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        }
-
-        findViewById<TextView>(R.id.btnShizuku).setOnClickListener {
-            if (!ShizukuHelper.isBinderAlive()) {
-                Toast.makeText(this, "Start Shizuku app first.", Toast.LENGTH_SHORT).show()
-            } else {
-                ShizukuHelper.requestPermission()
-            }
-        }
-
-        findViewById<TextView>(R.id.btnBattery).setOnClickListener {
-            val pm = getSystemService(PowerManager::class.java)
-            if (!pm.isIgnoringBatteryOptimizations(packageName)) {
-                startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                    data = Uri.parse("package:$packageName")
-                })
-            } else {
-                Toast.makeText(this, "Already unrestricted!", Toast.LENGTH_SHORT).show()
-            }
-        }
-
         btnDownloadModel.setOnClickListener {
             btnDownloadModel.isEnabled = false
             btnDownloadModel.alpha = 0.55f
@@ -252,7 +255,9 @@ class MainActivity : AppCompatActivity() {
                     tvModelStatus.text = "○ Download failed: ${res.exceptionOrNull()?.message}"
                     btnDownloadModel.isEnabled = true
                     btnDownloadModel.alpha = 1f
-                } else refreshStatuses()
+                } else {
+                    refreshStatuses()
+                }
             }
         }
 
@@ -263,35 +268,43 @@ class MainActivity : AppCompatActivity() {
 
     private fun applyHudStyling() {
         val d = resources.displayMetrics.density
-        val cards = listOf(R.id.cardListener, R.id.cardOverlay, R.id.cardAi, R.id.cardSystem)
+
+        // Chat v2 frames
+        findViewById<View>(R.id.heroCard).background = HeroReactorFrameDrawable(d)
+        findViewById<View>(R.id.composerDock).background = HudComposerDockDrawable(d)
+        findViewById<View>(R.id.btnSendChat).background = HudSendRingDrawable(d)
+
+        // Setup v2 chamfered HUD cards
+        val cards = listOf(R.id.cardListener, R.id.cardOverlay, R.id.cardAi, R.id.cardSystem, R.id.cardMcp)
         for (id in cards) {
-            findViewById<View>(id).background = HudPanelDrawable(d)
+            findViewById<View>(id).background = HudPanelDrawable(cornerCutPx = 16f * d)
         }
 
-        val primaryBtns = listOf(R.id.btnToggleWake, R.id.btnPreviewOverlay)
+        val primaryBtns = listOf(R.id.btnToggleWake, R.id.btnPreviewOverlay, R.id.btnSaveAi, R.id.btnDownloadModel)
         for (id in primaryBtns) {
-            findViewById<View>(id).background = HudButtonDrawable(d, primary = true)
+            findViewById<View>(id).background = HudButtonDrawable(cornerCutPx = 10f * d, primary = true)
         }
 
         val secondaryBtns = listOf(
             R.id.btnSaveWakeWord,
             R.id.btnOverlayPerm,
             R.id.btnToggleVoiceReply,
-            R.id.btnSaveAi,
-            R.id.btnDownloadModel,
-            R.id.btnAccessibility,
-            R.id.btnShizuku,
-            R.id.btnMicPerms,
-            R.id.btnBattery
+            R.id.btnAddMcpServer
         )
         for (id in secondaryBtns) {
-            findViewById<View>(id).background = HudButtonDrawable(d, primary = false)
+            findViewById<View>(id).background = HudButtonDrawable(cornerCutPx = 10f * d, primary = false)
         }
     }
 
     override fun onResume() {
         super.onResume()
+        heroOrb.start()
         refreshStatuses()
+    }
+
+    override fun onPause() {
+        heroOrb.stop()
+        super.onPause()
     }
 
     override fun onDestroy() {
@@ -300,13 +313,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun selectTab(chat: Boolean) {
+        val d = resources.displayMetrics.density
         chatContainer.visibility = if (chat) View.VISIBLE else View.GONE
         setupContainer.visibility = if (chat) View.GONE else View.VISIBLE
 
-        btnTabChat.setBackgroundResource(if (chat) R.drawable.bg_tab_active else android.R.color.transparent)
+        btnTabChat.background = HudTabDrawable(d, active = chat)
         btnTabChat.setTextColor(if (chat) Color.WHITE else Color.parseColor("#9BC4E2"))
 
-        btnTabSetup.setBackgroundResource(if (!chat) R.drawable.bg_tab_active else android.R.color.transparent)
+        btnTabSetup.background = HudTabDrawable(d, active = !chat)
         btnTabSetup.setTextColor(if (!chat) Color.WHITE else Color.parseColor("#9BC4E2"))
     }
 
@@ -315,6 +329,7 @@ class MainActivity : AppCompatActivity() {
     ).toInt()
 
     private fun renderChatMessages(list: List<ChatEntry>) {
+        val d = resources.displayMetrics.density
         chatMessagesList.removeAllViews()
         for (entry in list) {
             val row = LinearLayout(this).apply {
@@ -326,49 +341,70 @@ class MainActivity : AppCompatActivity() {
                 gravity = if (entry.role == "user") Gravity.END else Gravity.START
             }
 
-            val bubble = TextView(this).apply {
-                text = entry.text
-                maxWidth = (resources.displayMetrics.widthPixels * 0.80f).toInt()
-                when (entry.role) {
-                    "user" -> {
-                        setTextColor(Color.parseColor("#F0F8FF"))
+            when (entry.role) {
+                "user" -> {
+                    val bubble = TextView(this).apply {
+                        text = entry.text
+                        maxWidth = (resources.displayMetrics.widthPixels * 0.80f).toInt()
+                        setTextColor(Color.parseColor("#F0FAFF"))
                         textSize = 14f
                         setPadding(dp(15), dp(11), dp(15), dp(11))
-                        background = GradientDrawable().apply {
-                            shape = GradientDrawable.RECTANGLE
-                            cornerRadius = dp(16).toFloat()
-                            setColor(Color.argb(230, 26, 44, 62))
-                            setStroke(dp(1), Color.argb(210, 62, 102, 134))
-                        }
+                        background = HudBubbleDrawable(d, isUser = true)
                     }
-                    "tool" -> {
-                        setTextColor(Color.parseColor("#6AC8F5"))
+                    row.addView(bubble)
+                }
+                "tool" -> {
+                    val chip = TextView(this).apply {
+                        text = entry.text
+                        maxWidth = (resources.displayMetrics.widthPixels * 0.88f).toInt()
+                        setTextColor(Color.parseColor("#6CE2FF"))
                         typeface = Typeface.MONOSPACE
                         textSize = 11.5f
                         setPadding(dp(10), dp(6), dp(10), dp(6))
                         background = GradientDrawable().apply {
                             shape = GradientDrawable.RECTANGLE
                             cornerRadius = dp(8).toFloat()
-                            setColor(Color.argb(215, 10, 24, 38))
-                            setStroke(dp(1), Color.argb(190, 32, 82, 122))
+                            setColor(Color.argb(215, 8, 22, 36))
+                            setStroke(dp(1), Color.argb(190, 32, 108, 152))
                         }
                     }
-                    else -> {
-                        setTextColor(Color.parseColor("#EAF5FF"))
-                        textSize = 14f
-                        setLineSpacing(dp(2).toFloat(), 1f)
-                        setPadding(dp(15), dp(11), dp(15), dp(11))
-                        background = GradientDrawable().apply {
-                            shape = GradientDrawable.RECTANGLE
-                            cornerRadius = dp(16).toFloat()
-                            setColor(Color.argb(228, 12, 27, 43))
-                            setStroke(dp(1), Color.argb(215, 36, 106, 152))
-                        }
+                    row.addView(chip)
+                }
+                else -> {
+                    // Assistant bubble with glowing bot avatar badge matching 66008.png
+                    val card = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        background = HudBubbleDrawable(d, isUser = false)
+                        setPadding(dp(12), dp(12), dp(14), dp(12))
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        )
                     }
+                    card.addView(
+                        BotAvatarBadgeView(this),
+                        LinearLayout.LayoutParams(dp(44), dp(44))
+                    )
+                    card.addView(
+                        View(this).apply { setBackgroundColor(Color.parseColor("#5538D8FF")) },
+                        LinearLayout.LayoutParams(dp(1), dp(36)).apply {
+                            leftMargin = dp(10)
+                            rightMargin = dp(10)
+                        }
+                    )
+                    card.addView(
+                        TextView(this).apply {
+                            text = entry.text
+                            setTextColor(Color.parseColor("#EAF7FF"))
+                            textSize = 14f
+                            setLineSpacing(dp(2).toFloat(), 1f)
+                        },
+                        LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    )
+                    row.addView(card)
                 }
             }
-
-            row.addView(bubble)
             chatMessagesList.addView(row)
         }
         chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
@@ -381,36 +417,32 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             ChatStore.listenerStatus.collectLatest { status ->
                 tvListenerStatus.text = status
-                tvHeaderSubtitle.text = "ONLINE // ${status.uppercase()}"
+                val ready = status.contains("listen", true) || status.contains("ready", true)
+                tvHeaderSubtitle.text = "● ONLINE // ${status.uppercase()}"
+                tvHeaderSubtitle.setTextColor(Color.parseColor(if (ready) "#4ADE80" else "#47C8F5"))
+                tvSetupWakeBadge.text = if (ready) "● Active" else "● Ready"
+                tvSetupWakeBadge.setTextColor(Color.parseColor(if (ready) "#4ADE80" else "#47C8F5"))
             }
         }
         lifecycleScope.launch {
             ChatStore.isListening.collectLatest { active ->
-                btnToggleWake.text = if (active) "Stop Silent Listener" else "Start Silent Listener"
                 val d = resources.displayMetrics.density
-                btnToggleWake.background = if (active) {
-                    GradientDrawable().apply {
-                        shape = GradientDrawable.RECTANGLE
-                        cornerRadius = 8f * d
-                        setColor(Color.rgb(190, 32, 68))
-                        setStroke((1.5f * d).toInt(), Color.rgb(255, 120, 150))
-                    }
-                } else {
-                    HudButtonDrawable(d, primary = true)
-                }
+                btnToggleWake.text = if (active) "■  Stop Silent Listener" else "▶  Start Silent Listener"
+                btnToggleWake.background = HudButtonDrawable(
+                    cornerCutPx = 10f * d,
+                    primary = !active,
+                    activeDanger = active
+                )
             }
         }
         lifecycleScope.launch {
             ChatStore.orbState.collectLatest { state ->
-                headerOrb.setState(state)
                 heroOrb.setState(state)
             }
         }
         lifecycleScope.launch {
             ChatStore.audioLevel.collectLatest { level ->
-                val bands = ChatStore.audioBands.value
-                headerOrb.updateAudio(level, bands)
-                heroOrb.updateAudio(level, bands)
+                heroOrb.updateAudio(level, ChatStore.audioBands.value)
             }
         }
     }
@@ -421,10 +453,11 @@ class MainActivity : AppCompatActivity() {
         tvModelStatus.setTextColor(Color.parseColor(if (modelOk) "#4ADE80" else "#94A3B8"))
         btnDownloadModel.isEnabled = !modelOk
         btnDownloadModel.alpha = if (modelOk) 0.55f else 1f
+        btnDownloadModel.text = if (modelOk) "Ready" else "Download Offline Model (~200 MB)"
 
         val overlayOk = Settings.canDrawOverlays(this)
-        tvOverlayStatus.text = if (overlayOk) "● Blue Jarvis Overlay: Enabled" else "○ Blue Jarvis Overlay: Disabled"
-        tvOverlayStatus.setTextColor(Color.parseColor(if (overlayOk) "#4ADE80" else "#94A3B8"))
+        tvOverlayStatus.text = if (overlayOk) "● Enabled" else "● Optional"
+        tvOverlayStatus.setTextColor(Color.parseColor(if (overlayOk) "#4ADE80" else "#FBBF24"))
 
         btnToggleVoiceReply.text = if (Prefs.isVoiceReplyEnabled(this)) {
             "Jarvis Voice Reply (TTS): ON"
@@ -432,12 +465,267 @@ class MainActivity : AppCompatActivity() {
             "Jarvis Voice Reply (TTS): OFF"
         }
 
-        val shizukuOk = ShizukuHelper.hasPermission()
-        tvShizukuStatus.text = (if (shizukuOk) "● " else "○ ") + "Shizuku: ${ShizukuHelper.statusText()}"
-        tvShizukuStatus.setTextColor(Color.parseColor(if (shizukuOk) "#4ADE80" else "#94A3B8"))
+        renderCapabilityRows()
+        renderMcpSection()
+    }
 
-        val accessOk = JarvisAccessibilityService.instance != null
-        tvAccessStatus.text = if (accessOk) "● Accessibility Service: Enabled" else "○ Accessibility Service: Disabled"
-        tvAccessStatus.setTextColor(Color.parseColor(if (accessOk) "#4ADE80" else "#94A3B8"))
+    private fun renderCapabilityRows() {
+        val d = resources.displayMetrics.density
+        capabilityRowsContainer.removeAllViews()
+        val items = DeviceCapabilities.inspectAll(this)
+        for (item in items) {
+            val dotColor = when (item.status) {
+                DeviceCapabilities.Status.READY -> "#4ADE80"
+                DeviceCapabilities.Status.ACTION_NEEDED -> if (item.required) "#F87171" else "#FBBF24"
+                DeviceCapabilities.Status.UNAVAILABLE -> "#64748B"
+            }
+            val dot = if (item.status == DeviceCapabilities.Status.READY) "●" else "○"
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(7) }
+            }
+            val textCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+            }
+            textCol.addView(
+                TextView(this).apply {
+                    text = "$dot ${item.title}"
+                    setTextColor(Color.parseColor(dotColor))
+                    textSize = 11.5f
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                }
+            )
+            textCol.addView(
+                TextView(this).apply {
+                    text = item.detail
+                    setTextColor(Color.parseColor("#88A9BF"))
+                    textSize = 10f
+                }
+            )
+            row.addView(textCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+            if (item.status != DeviceCapabilities.Status.UNAVAILABLE) {
+                val btnLabel = when (item.id) {
+                    "shizuku" -> "Grant"
+                    "mic", "notifications" -> "Grant"
+                    else -> "Settings"
+                }
+                val btn = TextView(this).apply {
+                    text = btnLabel
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.parseColor("#E2F4FF"))
+                    textSize = 10.5f
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    background = HudButtonDrawable(cornerCutPx = 8f * d, primary = false)
+                    setPadding(dp(10), dp(6), dp(10), dp(6))
+                    setOnClickListener { handleCapabilityAction(item.id) }
+                }
+                row.addView(btn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)).apply {
+                    leftMargin = dp(8)
+                })
+            }
+            capabilityRowsContainer.addView(row)
+        }
+    }
+
+    private fun handleCapabilityAction(id: String) {
+        when (id) {
+            "mic", "notifications" -> {
+                val perms = mutableListOf(Manifest.permission.RECORD_AUDIO)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    perms.add(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                permLauncher.launch(perms.toTypedArray())
+            }
+            "overlay" -> {
+                startActivity(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+                )
+            }
+            "accessibility" -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            "shizuku" -> {
+                if (!ShizukuHelper.isBinderAlive()) {
+                    Toast.makeText(this, "Start Shizuku app first.", Toast.LENGTH_SHORT).show()
+                } else {
+                    ShizukuHelper.requestPermission()
+                }
+            }
+            "battery" -> {
+                val pm = getSystemService(PowerManager::class.java)
+                if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+                    startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                        data = Uri.parse("package:$packageName")
+                    })
+                } else {
+                    Toast.makeText(this, "Battery optimization already disabled.", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun addMcpServerFromForm() {
+        val name = etMcpName.text.toString().trim()
+        val url = etMcpUrl.text.toString().trim()
+        val token = etMcpToken.text.toString().trim()
+        if (name.isBlank() || url.isBlank()) {
+            Toast.makeText(this, "Enter both server name and HTTPS URL.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            McpStore.upsertServer(
+                ctx = this,
+                id = McpStore.sanitizeId(name),
+                name = name,
+                endpoint = url,
+                enabled = false,
+                requireApproval = true,
+                authToken = token.ifBlank { null }
+            )
+            etMcpName.setText("")
+            etMcpUrl.setText("")
+            etMcpToken.setText("")
+            Toast.makeText(this, "Saved $name (disabled until you enable it).", Toast.LENGTH_SHORT).show()
+            renderMcpSection()
+        } catch (t: Throwable) {
+            Toast.makeText(this, t.message ?: "Invalid MCP endpoint.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun renderMcpSection() {
+        val d = resources.displayMetrics.density
+        val servers = McpStore.listServers(this)
+        val enabledCount = servers.count { it.enabled }
+        tvMcpBadge.text = "$enabledCount enabled / ${servers.size} saved"
+        tvMcpBadge.setTextColor(Color.parseColor(if (enabledCount > 0) "#4ADE80" else "#88A9BF"))
+
+        mcpServersContainer.removeAllViews()
+        for (s in servers) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(8), dp(6), dp(8), dp(6))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(8).toFloat()
+                    setColor(Color.parseColor("#B3061626"))
+                    setStroke(dp(1), Color.parseColor(if (s.enabled) "#884ADE80" else "#442C5E7E"))
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(6) }
+            }
+            val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            info.addView(
+                TextView(this).apply {
+                    text = "${if (s.enabled) "●" else "○"} ${s.name}"
+                    setTextColor(Color.parseColor(if (s.enabled) "#4ADE80" else "#D0E8FA"))
+                    textSize = 12f
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                }
+            )
+            info.addView(
+                TextView(this).apply {
+                    text = s.endpoint
+                    setTextColor(Color.parseColor("#6E93AD"))
+                    textSize = 10f
+                    maxLines = 1
+                }
+            )
+            row.addView(info, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+            row.addView(
+                TextView(this).apply {
+                    text = if (s.enabled) "Disable" else "Enable"
+                    setTextColor(Color.WHITE)
+                    textSize = 10.5f
+                    gravity = Gravity.CENTER
+                    background = HudButtonDrawable(cornerCutPx = 6f * d, primary = !s.enabled)
+                    setPadding(dp(8), dp(4), dp(8), dp(4))
+                    setOnClickListener {
+                        McpStore.setEnabled(this@MainActivity, s.id, !s.enabled)
+                        renderMcpSection()
+                    }
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(28)).apply {
+                    leftMargin = dp(6)
+                }
+            )
+
+            row.addView(
+                TextView(this).apply {
+                    text = "✕"
+                    setTextColor(Color.parseColor("#FCA5A5"))
+                    textSize = 12f
+                    gravity = Gravity.CENTER
+                    setPadding(dp(8), dp(4), dp(6), dp(4))
+                    setOnClickListener {
+                        McpStore.removeServer(this@MainActivity, s.id)
+                        renderMcpSection()
+                    }
+                }
+            )
+            mcpServersContainer.addView(row)
+        }
+
+        // Trusted "Yes and always (low)" allowlist entries
+        val allowed = McpStore.listAlwaysAllowedTools(this).sorted()
+        mcpAllowlistContainer.removeAllViews()
+        if (allowed.isNotEmpty()) {
+            mcpAllowlistContainer.addView(
+                TextView(this).apply {
+                    text = "ALWAYS-ALLOWED MCP TOOLS (${allowed.size})"
+                    setTextColor(Color.parseColor("#FBBF24"))
+                    textSize = 10.5f
+                    letterSpacing = 0.06f
+                    setPadding(0, dp(4), 0, dp(4))
+                }
+            )
+            for (tool in allowed) {
+                val r = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(2), 0, dp(2))
+                }
+                r.addView(
+                    TextView(this).apply {
+                        text = tool
+                        setTextColor(Color.parseColor("#C2DAEB"))
+                        textSize = 11f
+                        typeface = Typeface.MONOSPACE
+                    },
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                )
+                r.addView(
+                    TextView(this).apply {
+                        text = "Revoke"
+                        setTextColor(Color.parseColor("#FBBF24"))
+                        textSize = 11f
+                        setPadding(dp(8), dp(2), dp(4), dp(2))
+                        setOnClickListener {
+                            McpStore.revokeToolAlways(this@MainActivity, tool)
+                            renderMcpSection()
+                        }
+                    }
+                )
+                mcpAllowlistContainer.addView(r)
+            }
+            mcpAllowlistContainer.addView(
+                TextView(this).apply {
+                    text = "Clear all always-allowed tools"
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    textSize = 10.5f
+                    setPadding(0, dp(4), 0, 0)
+                    setOnClickListener {
+                        McpStore.clearAllAlwaysAllowedTools(this@MainActivity)
+                        renderMcpSection()
+                    }
+                }
+            )
+        }
     }
 }
