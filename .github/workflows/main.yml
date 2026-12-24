@@ -35,6 +35,17 @@ jobs:
         run: |
           cd rust_core
           cargo ndk -t arm64-v8a -t armeabi-v7a -o ../app/src/main/jniLibs build --release
+    
+      - name: Bundle Piper TTS voice into APK assets
+        run: |
+          mkdir -p /tmp/piper app/src/main/assets/piper-en-gb-alan-medium
+          curl -fL "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_GB-alan-medium.tar.bz2" -o /tmp/piper/voice.tar.bz2
+          tar -xjf /tmp/piper/voice.tar.bz2 -C /tmp/piper
+          cp /tmp/piper/vits-piper-en_GB-alan-medium/en_GB-alan-medium.onnx app/src/main/assets/piper-en-gb-alan-medium/
+          cp /tmp/piper/vits-piper-en_GB-alan-medium/tokens.txt app/src/main/assets/piper-en-gb-alan-medium/
+          cp -r /tmp/piper/vits-piper-en_GB-alan-medium/espeak-ng-data app/src/main/assets/piper-en-gb-alan-medium/
+          rm -rf /tmp/piper
+          ls -lh app/src/main/assets/piper-en-gb-alan-medium
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
