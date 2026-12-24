@@ -141,11 +141,14 @@ object JarvisAgent {
                 }
             }
             "play_music" -> {
-                val query = args.optString("query")
-                val ok = ShizukuHelper.runShell(
-                    "am start -a android.media.action.MEDIA_PLAY_FROM_SEARCH -e query \"${query.replace("\"", "")}\""
-                ).first == 0
-                "{\"ok\":$ok,\"query\":\"${query.replace("\"", "")}\"}"
+                val query = args.optString("query").trim().take(200)
+                if (query.isBlank()) return JSONObject().put("ok", false).put("error", "Empty search query").toString()
+                val intent = android.content.Intent("android.media.action.MEDIA_PLAY_FROM_SEARCH").apply {
+                    putExtra(android.app.SearchManager.QUERY, query)
+                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val ok = runCatching { context.startActivity(intent); true }.getOrDefault(false)
+                JSONObject().put("ok", ok).put("query", query).toString()
             }
             "close_app" -> {
                 val appName = args.optString("app_name")
@@ -187,11 +190,10 @@ object JarvisAgent {
                 val ok = JarvisAccessibilityService.instance?.goHome() ?: false
                 "{\"ok\":$ok}"
             }
-            "shizuku_shell" -> {
-                val cmd = args.optString("command")
-                val (code, out) = ShizukuHelper.runShell(cmd)
-                JSONObject().put("exit_code", code).put("output", out.take(1000)).toString()
-            }
+            "shizuku_shell" -> JSONObject()
+                .put("ok", false)
+                .put("error", "Arbitrary shell execution is disabled for security.")
+                .toString()
             else -> "{\"ok\":false,\"error\":\"Unknown tool: $name\"}"
         }
     }
@@ -213,7 +215,14 @@ object JarvisAgent {
                 payload.put("tool_choice", "auto")
             }
 
-            conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
+            val endpoint = URL(apiUrl)
+            require(endpoint.protocol.equals("https", true) ||
+                (endpoint.protocol.equals("http", true) &&
+                    (endpoint.host.equals("localhost", true) || endpoint.host == "127.0.0.1" || endpoint.host == "::1"))) {
+                "Remote AI endpoints must use HTTPS. HTTP is allowed only for localhost."
+            }
+            require(endpoint.userInfo == null) { "Endpoint URL must not contain embedded credentials." }
+            conn = (endpoint.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 20_000
                 readTimeout = 45_000
