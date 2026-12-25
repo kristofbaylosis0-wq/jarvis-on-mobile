@@ -19,10 +19,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import org.json.JSONArray
-import org.json.JSONObject
-import org.vosk.Model
-import org.vosk.Recognizer
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.sqrt
@@ -97,9 +93,8 @@ class VoiceWakeService : Service() {
     @SuppressLint("MissingPermission")
     private fun startWorker() {
         worker = Thread({
-            var model: Model? = null
-            var rec: Recognizer? = null
             var audio: AudioRecord? = null
+            var wakeWhisper: WhisperTranscriber? = null
             var whisper: WhisperTranscriber? = null
             try {
                 if (!ModelManager.isModelReady(this)) {
@@ -108,11 +103,10 @@ class VoiceWakeService : Service() {
                     return@Thread
                 }
                 ChatStore.setStatus("Loading offline models…")
-                model = Model(ModelManager.getModelDir(this).absolutePath)
+                wakeWhisper = WhisperTranscriber.forWakeWord(this)
                 whisper = WhisperTranscriber(this)
 
                 var wakeWord = Prefs.getWakeWord(this).lowercase()
-                rec = wakeRecognizer(model, wakeWord)
 
                 val minBuf = AudioRecord.getMinBufferSize(
                     SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
@@ -129,9 +123,12 @@ class VoiceWakeService : Service() {
                 }
 
                 val buf = ByteArray(3200) // 0.1 s of audio
-                val preRoll = ArrayDeque<ByteArray>() // last 2 s, so "Jarvis open…" is not cut
+                val preRoll = ArrayDeque<ByteArray>() // last 2 s of audio
+                val wakeUtterance = ArrayList<ByteArray>()
                 val command = ArrayList<ByteArray>()
                 var noise = 0.003f
+                var wakeCapturing = false
+                var wakeSilent = 0
                 var capturing = false
                 var retried = false
                 var heardSpeech = false
@@ -149,7 +146,9 @@ class VoiceWakeService : Service() {
                     // Do not listen to Jarvis's own voice
                     if (ChatStore.orbState.value == "speaking") {
                         preRoll.clear()
-                        rec?.reset()
+                        wakeUtterance.clear()
+                        wakeCapturing = false
+                        wakeSilent = 0
                         continue
                     }
 
@@ -160,33 +159,75 @@ class VoiceWakeService : Service() {
                         val current = Prefs.getWakeWord(this).lowercase()
                         if (current != wakeWord) {
                             wakeWord = current
-                            rec?.close()
-                            rec = wakeRecognizer(model, wakeWord)
                             showIdle(wakeWord)
                         }
                         preRoll.addLast(chunk)
                         if (preRoll.size > 20) preRoll.removeFirst()
-                        if (rms < noise * 3f) noise = noise * 0.95f + rms * 0.05f
 
-                        // Raw audio for wake word detection (no mic boost to avoid false triggers)
-                        val r = rec ?: continue
-                        val heard = if (r.acceptWaveForm(chunk, chunk.size)) {
-                            extractField(r.result, "text")
+                        val isSpeech = rms > maxOf(noise * 3.0f, 0.012f)
+                        if (!wakeCapturing) {
+                            if (rms < noise * 3f) noise = noise * 0.95f + rms * 0.05f
+                            if (isSpeech) {
+                                wakeCapturing = true
+                                wakeSilent = 0
+                                wakeUtterance.clear()
+                                // Include 0.4 s lead-in so the first syllable isn't clipped
+                                wakeUtterance.addAll(preRoll.takeLast(4))
+                                wakeUtterance.add(chunk)
+                            }
+                            continue
+                        }
+
+                        wakeUtterance.add(chunk)
+                        if (isSpeech) {
+                            wakeSilent = 0
                         } else {
-                            extractField(r.partialResult, "partial")
+                            wakeSilent++
                         }
-                        if (heard.contains(wakeWord)) {
-                            r.reset()
-                            command.clear()
-                            command.addAll(preRoll)
+
+                        // Run tiny.en after 0.6 s pause or 3.0 s max utterance
+                        val wakeReady = wakeSilent >= 6 || wakeUtterance.size >= 30
+                        if (!wakeReady) continue
+
+                        wakeCapturing = false
+                        wakeSilent = 0
+                        if (wakeUtterance.size < 5) {
+                            wakeUtterance.clear()
+                            continue
+                        }
+
+                        val wakeText = wakeWhisper.transcribe(toFloats(wakeUtterance), SAMPLE_RATE)
+                        val confirmed = confirmAndStripWakeWord(wakeText, wakeWord)
+                        if (confirmed == null) {
+                            wakeUtterance.clear()
+                            continue
+                        }
+
+                        onWakeActivated()
+                        if (confirmed.isNotBlank()) {
+                            // Wake word + command spoken together: refine with Stage 2 medium
+                            ChatStore.setStatus("Understanding…")
+                            JarvisOverlayService.update(this, status = "Understanding…")
+                            val fullText = whisper.transcribe(toFloats(wakeUtterance), SAMPLE_RATE)
+                            wakeUtterance.clear()
                             preRoll.clear()
-                            capturing = true
-                            retried = false
-                            heardSpeech = false
-                            total = 0
-                            silent = 0
-                            onWakeActivated()
+                            val refined = confirmAndStripWakeWord(fullText, wakeWord) ?: confirmed
+                            if (refined.isNotBlank()) {
+                                runCommand(refined)
+                                continue
+                            }
+                        } else {
+                            wakeUtterance.clear()
+                            preRoll.clear()
                         }
+
+                        command.clear()
+                        capturing = true
+                        // Stage 1 already confirmed the wake word, so accept follow-up directly
+                        retried = true
+                        heardSpeech = false
+                        total = 0
+                        silent = 0
                         continue
                     }
 
@@ -209,7 +250,6 @@ class VoiceWakeService : Service() {
                     command.clear()
 
                     if (!retried) {
-                        // Confirm with Whisper that the wake word (or close spelling) was actually said
                         val confirmed = confirmAndStripWakeWord(text, wakeWord)
                         if (confirmed == null) {
                             capturing = false
@@ -219,7 +259,6 @@ class VoiceWakeService : Service() {
                             continue
                         }
                         if (confirmed.isBlank()) {
-                            // Only the wake word so far: give one more chance without requiring it again
                             retried = true
                             heardSpeech = false
                             total = 0
@@ -232,7 +271,6 @@ class VoiceWakeService : Service() {
                         continue
                     }
 
-                    // Follow-up command after wake word was already confirmed
                     val cmd = stripWakeWord(text, wakeWord)
                     capturing = false
                     if (cmd.isBlank()) {
@@ -248,19 +286,12 @@ class VoiceWakeService : Service() {
             } finally {
                 try { audio?.stop() } catch (_: Throwable) {}
                 try { audio?.release() } catch (_: Throwable) {}
-                try { rec?.close() } catch (_: Throwable) {}
-                try { model?.close() } catch (_: Throwable) {}
+                try { wakeWhisper?.release() } catch (_: Throwable) {}
                 try { whisper?.release() } catch (_: Throwable) {}
                 running.set(false)
                 ChatStore.setListening(false)
             }
         }, "JarvisWakeWorker").also { it.start() }
-    }
-
-    /** Small recognizer that only needs to spot the wake word. */
-    private fun wakeRecognizer(model: Model, wakeWord: String): Recognizer {
-        val grammar = JSONArray(listOf(wakeWord, "hey $wakeWord", "[unk]")).toString()
-        return Recognizer(model, SAMPLE_RATE.toFloat(), grammar)
     }
 
     private fun showIdle(wakeWord: String) {
@@ -412,10 +443,6 @@ class VoiceWakeService : Service() {
         }
         ChatStore.setAudioMetrics(boostedLevel, bands)
     }
-
-    private fun extractField(json: String, field: String): String = try {
-        JSONObject(json).optString(field, "").trim()
-    } catch (_: Throwable) { "" }
 
     private fun buildNotification(text: String): Notification {
         val openIntent = PendingIntent.getActivity(

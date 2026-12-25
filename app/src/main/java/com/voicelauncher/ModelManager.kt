@@ -4,16 +4,20 @@ import android.content.Context
 import android.content.res.AssetManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.zip.ZipInputStream
 
 object ModelManager {
-    private const val MODEL_URL =
-        "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
+    private const val STAGE1_URL =
+        "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny.en/resolve/main/"
+    const val STAGE1_PREFIX = "tiny.en"
+    private val STAGE1_FILES = listOf(
+        "$STAGE1_PREFIX-encoder.int8.onnx",
+        "$STAGE1_PREFIX-decoder.int8.onnx",
+        "$STAGE1_PREFIX-tokens.txt"
+    )
 
     enum class WhisperVariant(
         val id: String,
@@ -56,7 +60,7 @@ object ModelManager {
     private const val PIPER_ASSET_DIR = "piper-en-gb-alan-medium"
     const val PIPER_MODEL_FILE = "en_GB-alan-medium.onnx"
 
-    fun getModelDir(context: Context): File = File(context.filesDir, "vosk-model")
+    fun getWakeWhisperDir(context: Context): File = File(context.filesDir, "whisper-tiny-en")
 
     fun getSelectedVariant(context: Context): WhisperVariant =
         WhisperVariant.fromId(Prefs.getWhisperVariantId(context))
@@ -68,6 +72,11 @@ object ModelManager {
 
     fun getPiperDir(context: Context): File = File(context.filesDir, PIPER_ASSET_DIR)
 
+    private fun deleteOldVoskDir(context: Context) {
+        val oldDir = File(context.filesDir, "vosk-model")
+        if (oldDir.exists()) oldDir.deleteRecursively()
+    }
+
     private fun deleteOtherWhisperDirs(context: Context, keep: WhisperVariant) {
         val obsolete = listOf("whisper-base-en", "whisper-small-en") +
             WhisperVariant.entries.filter { it != keep }.map { it.folderName }
@@ -77,10 +86,13 @@ object ModelManager {
         }
     }
 
-    fun isVoskReady(context: Context): Boolean {
-        val dir = getModelDir(context)
-        return dir.exists() && File(dir, "am").exists() && File(dir, "conf").exists()
+    fun isWakeModelReady(context: Context): Boolean {
+        val dir = getWakeWhisperDir(context)
+        return STAGE1_FILES.all { File(dir, it).exists() }
     }
+
+    /** Backwards-compatible alias used by MainActivity status checks. */
+    fun isVoskReady(context: Context): Boolean = isWakeModelReady(context)
 
     fun isVariantReady(context: Context, variant: WhisperVariant): Boolean {
         val dir = getWhisperDir(context, variant)
@@ -148,19 +160,21 @@ object ModelManager {
     }
 
     fun isModelReady(context: Context): Boolean =
-        isVoskReady(context) && isVariantReady(context, getSelectedVariant(context))
+        isWakeModelReady(context) && isVariantReady(context, getSelectedVariant(context))
 
-    private fun downloadWhisper(
-        context: Context,
-        variant: WhisperVariant,
+    private fun downloadFiles(
+        baseUrl: String,
+        files: List<String>,
+        dir: File,
+        label: String,
         onProgress: (String) -> Unit
     ) {
-        val dir = getWhisperDir(context, variant).apply { mkdirs() }
-        variant.files.forEachIndexed { index, name ->
+        dir.mkdirs()
+        files.forEachIndexed { index, name ->
             val target = File(dir, name)
             if (target.exists()) return@forEachIndexed
             val part = File(dir, "$name.part")
-            val conn = (URL(variant.repoUrl + name).openConnection() as HttpURLConnection).apply {
+            val conn = (URL(baseUrl + name).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 20_000
                 readTimeout = 30_000
             }
@@ -181,7 +195,7 @@ object ModelManager {
                                 val pct = ((done * 100) / total).toInt()
                                 if (pct != lastPct && pct % 5 == 0) {
                                     lastPct = pct
-                                    onProgress("${variant.prefix} file ${index + 1}/3: $pct%")
+                                    onProgress("$label file ${index + 1}/${files.size}: $pct%")
                                 }
                             }
                         }
@@ -193,6 +207,31 @@ object ModelManager {
                 conn.disconnect()
             }
         }
+    }
+
+    private fun downloadWakeWhisper(context: Context, onProgress: (String) -> Unit) {
+        downloadFiles(
+            baseUrl = STAGE1_URL,
+            files = STAGE1_FILES,
+            dir = getWakeWhisperDir(context),
+            label = "Wake $STAGE1_PREFIX",
+            onProgress = onProgress
+        )
+        deleteOldVoskDir(context)
+    }
+
+    private fun downloadWhisper(
+        context: Context,
+        variant: WhisperVariant,
+        onProgress: (String) -> Unit
+    ) {
+        downloadFiles(
+            baseUrl = variant.repoUrl,
+            files = variant.files,
+            dir = getWhisperDir(context, variant),
+            label = variant.prefix,
+            onProgress = onProgress
+        )
         Prefs.setWhisperVariantId(context, variant.id)
         deleteOtherWhisperDirs(context, keep = variant)
     }
@@ -204,84 +243,14 @@ object ModelManager {
     ): Result<File> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val modelDir = getModelDir(context)
-                if (isVoskReady(context)) {
-                    downloadWhisper(context, variant, onProgress)
-                    onProgress("Ready (${variant.label})")
-                    return@runCatching modelDir
+                if (!isWakeModelReady(context)) {
+                    downloadWakeWhisper(context, onProgress)
+                } else {
+                    deleteOldVoskDir(context)
                 }
-                val zipFile = File(context.cacheDir, "vosk-model.zip")
-                val extractDir = File(context.cacheDir, "vosk-extract")
-                if (extractDir.exists()) extractDir.deleteRecursively()
-                if (zipFile.exists()) zipFile.delete()
-                extractDir.mkdirs()
-
-                onProgress("Downloading offline model (~40 MB)…")
-                val conn = (URL(MODEL_URL).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 20_000
-                    readTimeout = 30_000
-                    instanceFollowRedirects = true
-                }
-                conn.connect()
-                val total = conn.contentLengthLong
-                var done = 0L
-                var lastPct = -1
-
-                BufferedInputStream(conn.inputStream).use { input ->
-                    FileOutputStream(zipFile).use { output ->
-                        val buf = ByteArray(16 * 1024)
-                        while (true) {
-                            val r = input.read(buf)
-                            if (r == -1) break
-                            output.write(buf, 0, r)
-                            done += r
-                            if (total > 0) {
-                                val pct = ((done * 100) / total).toInt()
-                                if (pct != lastPct && pct % 5 == 0) {
-                                    lastPct = pct
-                                    onProgress("Downloading… $pct%")
-                                }
-                            }
-                        }
-                    }
-                }
-                conn.disconnect()
-
-                onProgress("Extracting…")
-                ZipInputStream(BufferedInputStream(zipFile.inputStream())).use { zip ->
-                    var entry = zip.nextEntry
-                    val buf = ByteArray(16 * 1024)
-                    while (entry != null) {
-                        val outFile = File(extractDir, entry.name)
-                        if (!outFile.canonicalPath.startsWith(extractDir.canonicalPath + File.separator)) {
-                            throw SecurityException("Bad zip entry")
-                        }
-                        if (entry.isDirectory) outFile.mkdirs()
-                        else {
-                            outFile.parentFile?.mkdirs()
-                            FileOutputStream(outFile).use { fos ->
-                                while (true) {
-                                    val len = zip.read(buf)
-                                    if (len == -1) break
-                                    fos.write(buf, 0, len)
-                                }
-                            }
-                        }
-                        zip.closeEntry()
-                        entry = zip.nextEntry
-                    }
-                }
-
-                val root = extractDir.listFiles()?.firstOrNull { it.isDirectory }
-                    ?: throw IllegalStateException("Empty archive")
-                if (modelDir.exists()) modelDir.deleteRecursively()
-                if (!root.renameTo(modelDir)) root.copyRecursively(modelDir, overwrite = true)
-
-                zipFile.delete()
-                extractDir.deleteRecursively()
                 downloadWhisper(context, variant, onProgress)
                 onProgress("Ready (${variant.label})")
-                modelDir
+                getWakeWhisperDir(context)
             }
         }
 }

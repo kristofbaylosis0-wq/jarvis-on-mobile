@@ -7,23 +7,44 @@ import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig
 import java.io.File
 
-/** Offline Whisper medium (English-only or multilingual). Used only after the wake word. */
-class WhisperTranscriber(context: Context) {
+/** Offline Whisper transcriber via sherpa-onnx (Stage 1 tiny.en or Stage 2 medium). */
+class WhisperTranscriber(
+    dir: File,
+    prefix: String,
+    language: String,
+    numThreads: Int = 2
+) {
     private val recognizer: OfflineRecognizer
 
+    /** Loads the user's selected Stage 2 Whisper medium variant (English-only or multilingual). */
+    constructor(context: Context) : this(
+        dir = ModelManager.getWhisperDir(context, ModelManager.getSelectedVariant(context)),
+        prefix = ModelManager.getSelectedVariant(context).prefix,
+        language = ModelManager.getSelectedVariant(context).language,
+        numThreads = 2
+    )
+
+    companion object {
+        /** Loads the lightweight Stage 1 Whisper tiny.en wake-word listener (~104 MB). */
+        fun forWakeWord(context: Context): WhisperTranscriber = WhisperTranscriber(
+            dir = ModelManager.getWakeWhisperDir(context),
+            prefix = ModelManager.STAGE1_PREFIX,
+            language = "en",
+            numThreads = 2
+        )
+    }
+
     init {
-        val variant = ModelManager.getSelectedVariant(context)
-        val dir = ModelManager.getWhisperDir(context, variant)
         val config = OfflineRecognizerConfig(
             modelConfig = OfflineModelConfig(
                 whisper = OfflineWhisperModelConfig(
-                    encoder = File(dir, "${variant.prefix}-encoder.int8.onnx").absolutePath,
-                    decoder = File(dir, "${variant.prefix}-decoder.int8.onnx").absolutePath,
-                    language = variant.language,
+                    encoder = File(dir, "$prefix-encoder.int8.onnx").absolutePath,
+                    decoder = File(dir, "$prefix-decoder.int8.onnx").absolutePath,
+                    language = language,
                     task = "transcribe"
                 ),
-                tokens = File(dir, "${variant.prefix}-tokens.txt").absolutePath,
-                numThreads = 2,
+                tokens = File(dir, "$prefix-tokens.txt").absolutePath,
+                numThreads = numThreads,
                 modelType = "whisper"
             )
         )
