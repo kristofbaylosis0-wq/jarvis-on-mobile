@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Offline Piper TTS (vits-piper-en_GB-alan-medium via sherpa-onnx, bundled in APK assets),
  * with Android TextToSpeech as fallback if the bundled voice fails to load or play.
+ * Supports both one-shot speak() and low-latency sentence-by-sentence streaming.
  */
 object JarvisSpeaker {
 
@@ -113,6 +114,50 @@ object JarvisSpeaker {
         }
     }
 
+    /** Starts a new streaming speech session and returns its generation token. */
+    fun beginStream(context: Context): Int {
+        val myGen = generation.incrementAndGet()
+        stopPlaybackOnly()
+        if (Prefs.isVoiceReplyEnabled(context)) {
+            ChatStore.setOrbState("speaking")
+        }
+        return myGen
+    }
+
+    /** Queues one completed sentence for immediate playback during an active stream. */
+    fun enqueueSentence(context: Context, text: String, streamGen: Int, isFirst: Boolean = false) {
+        if (!Prefs.isVoiceReplyEnabled(context)) return
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        val appCtx = context.applicationContext
+        ChatStore.setOrbState("speaking")
+        executor.execute {
+            if (streamGen != generation.get()) return@execute
+            val playedWithPiper = trySpeakWithPiper(appCtx, clean, streamGen, finalizeOrb = false)
+            if (!playedWithPiper && streamGen == generation.get()) {
+                speakWithAndroidTts(appCtx, clean, queueAdd = !isFirst)
+            }
+        }
+    }
+
+    /** Signals no more sentences will arrive for [streamGen] and schedules idle transition. */
+    fun finishStream(context: Context, streamGen: Int, spokeAny: Boolean) {
+        val appCtx = context.applicationContext
+        if (!Prefs.isVoiceReplyEnabled(appCtx) || !spokeAny) {
+            if (streamGen == generation.get()) {
+                ChatStore.setOrbState("idle")
+                JarvisOverlayService.scheduleHide(appCtx, 3000L)
+            }
+            return
+        }
+        executor.execute {
+            if (streamGen == generation.get()) {
+                ChatStore.setOrbState("idle")
+                JarvisOverlayService.scheduleHide(appCtx, 2500L)
+            }
+        }
+    }
+
     fun speak(context: Context, text: String) {
         if (!Prefs.isVoiceReplyEnabled(context)) {
             JarvisOverlayService.scheduleHide(context, 3000L)
@@ -127,14 +172,19 @@ object JarvisSpeaker {
 
         executor.execute {
             if (myGen != generation.get()) return@execute
-            val playedWithPiper = trySpeakWithPiper(appCtx, clean, myGen)
+            val playedWithPiper = trySpeakWithPiper(appCtx, clean, myGen, finalizeOrb = true)
             if (!playedWithPiper && myGen == generation.get()) {
-                speakWithAndroidTts(appCtx, clean)
+                speakWithAndroidTts(appCtx, clean, queueAdd = false)
             }
         }
     }
 
-    private fun trySpeakWithPiper(appCtx: Context, text: String, myGen: Int): Boolean {
+    private fun trySpeakWithPiper(
+        appCtx: Context,
+        text: String,
+        myGen: Int,
+        finalizeOrb: Boolean
+    ): Boolean {
         val engine = ensurePiperTts(appCtx) ?: return false
         var track: AudioTrack? = null
         var finished = false
@@ -194,19 +244,20 @@ object JarvisSpeaker {
                 track?.release()
             } catch (_: Throwable) {}
             if (currentTrack === track) currentTrack = null
-            if (finished && myGen == generation.get()) {
+            if (finalizeOrb && finished && myGen == generation.get()) {
                 ChatStore.setOrbState("idle")
                 JarvisOverlayService.scheduleHide(appCtx, 2500L)
             }
         }
     }
 
-    private fun speakWithAndroidTts(appCtx: Context, text: String) {
+    private fun speakWithAndroidTts(appCtx: Context, text: String, queueAdd: Boolean) {
         if (androidTts == null) initAndroidTts(appCtx)
         val engine = androidTts
         if (engine != null && androidReady) {
             ChatStore.setOrbState("speaking")
-            engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
+            val mode = if (queueAdd) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH
+            engine.speak(text, mode, null, UUID.randomUUID().toString())
         } else {
             ChatStore.setOrbState("idle")
             JarvisOverlayService.scheduleHide(appCtx, 3000L)

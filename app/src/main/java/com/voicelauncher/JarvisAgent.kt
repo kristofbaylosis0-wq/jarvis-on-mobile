@@ -14,10 +14,12 @@ import org.json.JSONObject
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.TreeMap
 
 object JarvisAgent {
 
     private const val MAX_TOOL_STEPS = 50
+    private const val SCREENSHOT_MARKER = "Current screen screenshot:"
 
     suspend fun handleUserRequest(
         context: Context,
@@ -82,27 +84,37 @@ object JarvisAgent {
             .put(JSONObject().put("role", "user").put("content", userContent))
 
         for (step in 1..MAX_TOOL_STEPS) {
-            val (responseJson, errText) = callOpenAICompatible(
+            var streamGen: Int? = null
+            var spokeCount = 0
+            val sentenceBuf = StringBuilder()
+
+            val onTextDelta: (String) -> Unit = { delta ->
+                sentenceBuf.append(delta)
+                val ready = drainCompletedSentences(sentenceBuf)
+                if (ready.isNotEmpty()) {
+                    val gen = streamGen ?: JarvisSpeaker.beginStream(context).also { streamGen = it }
+                    for (s in ready) {
+                        JarvisSpeaker.enqueueSentence(context, s, gen, isFirst = (spokeCount == 0))
+                        spokeCount++
+                    }
+                }
+            }
+
+            val (message, errText) = callOpenAICompatibleStreaming(
                 apiUrl = apiUrl,
                 apiKey = apiKey,
                 model = model,
                 messages = conversation,
-                tools = toolsArray
+                tools = toolsArray,
+                onTextDelta = onTextDelta
             )
-            if (responseJson == null) {
+            if (message == null) {
+                streamGen?.let { JarvisSpeaker.finishStream(context, it, spokeCount > 0) }
                 val msg = errText ?: "Couldn't reach the AI endpoint. Check URL / API key in Setup."
                 ChatStore.add("assistant", msg)
-                JarvisSpeaker.speak(context, msg.take(180))
-                return@withContext
-            }
-
-            val choices = responseJson.optJSONArray("choices")
-            val message = choices?.optJSONObject(0)?.optJSONObject("message") ?: run {
-                val err = responseJson.optJSONObject("error")?.optString("message")
-                    ?: responseJson.toString()
-                val msg = "API error: ${err.take(260)}"
-                ChatStore.add("assistant", msg)
-                JarvisSpeaker.speak(context, "I hit an API error.")
+                if (spokeCount == 0) {
+                    JarvisSpeaker.speak(context, msg.take(180))
+                }
                 return@withContext
             }
 
@@ -112,10 +124,23 @@ object JarvisAgent {
             if (toolCalls == null || toolCalls.length() == 0) {
                 val reply = message.optString("content", "Done.").trim().ifEmpty { "Done." }
                 ChatStore.add("assistant", reply)
-                JarvisSpeaker.speak(context, reply)
+                val trailing = sentenceBuf.toString().trim()
+                if (streamGen != null) {
+                    if (trailing.isNotEmpty()) {
+                        JarvisSpeaker.enqueueSentence(context, trailing, streamGen!!, isFirst = (spokeCount == 0))
+                        spokeCount++
+                    }
+                    JarvisSpeaker.finishStream(context, streamGen!!, spokeCount > 0)
+                } else {
+                    JarvisSpeaker.speak(context, reply)
+                }
                 return@withContext
             }
 
+            // Flush any buffered speech state when moving into tool execution
+            streamGen?.let { JarvisSpeaker.finishStream(context, it, spokeCount > 0) }
+
+            var pendingScreenshot: String? = null
             for (i in 0 until toolCalls.length()) {
                 val tc = toolCalls.getJSONObject(i)
                 val callId = tc.optString("id", "call_$i")
@@ -125,19 +150,45 @@ object JarvisAgent {
                 val args = try { JSONObject(argsRaw) } catch (_: Throwable) { JSONObject() }
 
                 ChatStore.add("tool", "→ $name($argsRaw)")
-                val result = executeTool(context, name, args)
+                val (result, screenshotBase64) = executeTool(context, name, args)
                 conversation.put(
                     JSONObject()
                         .put("role", "tool")
                         .put("tool_call_id", callId)
                         .put("content", result)
                 )
+                if (screenshotBase64 != null) {
+                    pendingScreenshot = screenshotBase64
+                }
             }
+            pendingScreenshot?.let { replaceScreenshotMessage(conversation, it) }
         }
 
         val maxMsg = "Reached max tool steps for this request."
         ChatStore.add("assistant", maxMsg)
         JarvisSpeaker.speak(context, maxMsg)
+    }
+
+    /** Extracts finished sentences from [buf] so TTS can start speaking before generation completes. */
+    private fun drainCompletedSentences(buf: StringBuilder): List<String> {
+        val out = mutableListOf<String>()
+        var cut = -1
+        for (i in buf.indices) {
+            val ch = buf[i]
+            val isEnd = (ch == '.' || ch == '!' || ch == '?' || ch == '\n')
+            val hasBoundaryAfter = (i == buf.length - 1 || buf[i + 1] == ' ' || buf[i + 1] == '\n')
+            if (isEnd && hasBoundaryAfter) {
+                val candidate = buf.substring(cut + 1, i + 1).trim()
+                if (candidate.length >= 20 || ch == '\n') {
+                    if (candidate.isNotEmpty()) out.add(candidate)
+                    cut = i
+                }
+            }
+        }
+        if (cut >= 0) {
+            buf.delete(0, cut + 1)
+        }
+        return out
     }
 
     private suspend fun waitForScreenToLoad(
@@ -172,6 +223,39 @@ object JarvisAgent {
         } catch (_: Throwable) {
             baseJson
         }
+    }
+
+    /** Keeps only the latest opt-in screenshot in context to stay fast and token-efficient. */
+    private fun replaceScreenshotMessage(conversation: JSONArray, base64Jpeg: String) {
+        val filtered = ArrayList<Any>(conversation.length())
+        for (i in 0 until conversation.length()) {
+            val item = conversation.optJSONObject(i)
+            val content = item?.optJSONArray("content")
+            val isOldScreenshot = item?.optString("role") == "user" &&
+                content != null &&
+                content.length() > 0 &&
+                content.optJSONObject(0)?.optString("text") == SCREENSHOT_MARKER
+            if (!isOldScreenshot) {
+                filtered.add(conversation.get(i))
+            }
+        }
+        while (conversation.length() > 0) {
+            conversation.remove(conversation.length() - 1)
+        }
+        for (item in filtered) {
+            conversation.put(item)
+        }
+        val contentArr = JSONArray()
+            .put(JSONObject().put("type", "text").put("text", SCREENSHOT_MARKER))
+            .put(
+                JSONObject()
+                    .put("type", "image_url")
+                    .put(
+                        "image_url",
+                        JSONObject().put("url", "data:image/jpeg;base64,$base64Jpeg")
+                    )
+            )
+        conversation.put(JSONObject().put("role", "user").put("content", contentArr))
     }
 
     private fun tryLocalQuickCommand(context: Context, text: String): String {
@@ -310,14 +394,18 @@ object JarvisAgent {
         }
     }
 
-    private suspend fun executeTool(context: Context, name: String, args: JSONObject): String {
+    private suspend fun executeTool(
+        context: Context,
+        name: String,
+        args: JSONObject
+    ): Pair<String, String?> {
         if (McpManager.isMcpTool(name)) {
-            return McpManager.executeTool(context, name, args)
+            return McpManager.executeTool(context, name, args) to null
         }
         return when (name) {
             "open_intent" -> {
                 val res = launchIntent(context, args)
-                attachScreenSnapshot(res, initialDelayMs = 450L)
+                attachScreenSnapshot(res, initialDelayMs = 450L) to null
             }
             "open_app" -> {
                 val appName = args.optString("app_name")
@@ -327,84 +415,109 @@ object JarvisAgent {
                     val ok = ShizukuHelper.launch(context, match.packageName)
                     "{\"ok\":$ok,\"label\":\"${match.label}\",\"package\":\"${match.packageName}\"}"
                 }
-                attachScreenSnapshot(res, initialDelayMs = 450L)
+                attachScreenSnapshot(res, initialDelayMs = 450L) to null
             }
             "play_music" -> {
                 val query = args.optString("query").trim().take(200)
-                if (query.isBlank()) return JSONObject().put("ok", false).put("error", "Empty search query").toString()
+                if (query.isBlank()) {
+                    return JSONObject().put("ok", false).put("error", "Empty search query").toString() to null
+                }
                 val intent = Intent("android.media.action.MEDIA_PLAY_FROM_SEARCH").apply {
                     putExtra(SearchManager.QUERY, query)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 val ok = runCatching { context.startActivity(intent); true }.getOrDefault(false)
-                JSONObject().put("ok", ok).put("query", query).toString()
+                JSONObject().put("ok", ok).put("query", query).toString() to null
             }
             "close_app" -> {
                 val appName = args.optString("app_name")
                 val match = AppMatcher.findBestMatch(appName, AppMatcher.loadLaunchableApps(context))
-                if (match == null) "{\"ok\":false,\"error\":\"App not found: $appName\"}"
+                val res = if (match == null) "{\"ok\":false,\"error\":\"App not found: $appName\"}"
                 else {
                     val ok = ShizukuHelper.forceStop(match.packageName)
                     "{\"ok\":$ok,\"label\":\"${match.label}\"}"
                 }
+                res to null
             }
             "read_screen" -> {
                 val svc = JarvisAccessibilityService.instance
-                    ?: return "{\"ok\":false,\"error\":\"Accessibility Service not enabled\"}"
-                svc.dumpScreenJson()
+                    ?: return "{\"ok\":false,\"error\":\"Accessibility Service not enabled\"}" to null
+                svc.dumpScreenJson() to null
+            }
+            "see_screen" -> {
+                val svc = JarvisAccessibilityService.instance
+                    ?: return "{\"ok\":false,\"error\":\"Accessibility Service not enabled\"}" to null
+                val shot = svc.takeScreenshotJpegBase64()
+                shot.fold(
+                    onSuccess = { b64 ->
+                        "{\"ok\":true,\"note\":\"Screenshot attached in the next message.\"}" to b64
+                    },
+                    onFailure = { err ->
+                        JSONObject()
+                            .put("ok", false)
+                            .put("error", err.message ?: "Screenshot failed")
+                            .toString() to null
+                    }
+                )
             }
             "click_element" -> {
                 val svc = JarvisAccessibilityService.instance
-                    ?: return "{\"ok\":false,\"error\":\"Accessibility Service not enabled\"}"
+                    ?: return "{\"ok\":false,\"error\":\"Accessibility Service not enabled\"}" to null
                 val ok = svc.clickNode(args.optInt("id", -1))
-                attachScreenSnapshot("{\"ok\":$ok}")
+                attachScreenSnapshot("{\"ok\":$ok}") to null
             }
             "type_text" -> {
                 val svc = JarvisAccessibilityService.instance
-                    ?: return "{\"ok\":false,\"error\":\"Accessibility Service not enabled\"}"
+                    ?: return "{\"ok\":false,\"error\":\"Accessibility Service not enabled\"}" to null
                 val ok = svc.typeText(args.optInt("id", -1), args.optString("text"))
-                attachScreenSnapshot("{\"ok\":$ok}", initialDelayMs = 150L)
+                attachScreenSnapshot("{\"ok\":$ok}", initialDelayMs = 150L) to null
             }
             "submit" -> {
                 val svc = JarvisAccessibilityService.instance
-                    ?: return "{\"ok\":false,\"error\":\"Accessibility Service not enabled\"}"
+                    ?: return "{\"ok\":false,\"error\":\"Accessibility Service not enabled\"}" to null
                 val ok = svc.submit()
-                attachScreenSnapshot("{\"ok\":$ok}", initialDelayMs = 300L)
+                attachScreenSnapshot("{\"ok\":$ok}", initialDelayMs = 300L) to null
             }
             "scroll_screen" -> {
                 val svc = JarvisAccessibilityService.instance
-                    ?: return "{\"ok\":false,\"error\":\"Accessibility Service not enabled\"}"
+                    ?: return "{\"ok\":false,\"error\":\"Accessibility Service not enabled\"}" to null
                 val ok = svc.scroll(args.optString("direction", "down"))
-                attachScreenSnapshot("{\"ok\":$ok}", initialDelayMs = 250L)
+                attachScreenSnapshot("{\"ok\":$ok}", initialDelayMs = 250L) to null
             }
             "press_back" -> {
                 val ok = JarvisAccessibilityService.instance?.pressBack() ?: false
-                attachScreenSnapshot("{\"ok\":$ok}")
+                attachScreenSnapshot("{\"ok\":$ok}") to null
             }
             "go_home" -> {
                 val ok = JarvisAccessibilityService.instance?.goHome() ?: false
-                attachScreenSnapshot("{\"ok\":$ok}", initialDelayMs = 300L)
+                attachScreenSnapshot("{\"ok\":$ok}", initialDelayMs = 300L) to null
             }
             "shizuku_shell" -> JSONObject()
                 .put("ok", false)
                 .put("error", "Arbitrary shell execution is disabled for security.")
-                .toString()
-            else -> "{\"ok\":false,\"error\":\"Unknown tool: $name\"}"
+                .toString() to null
+            else -> "{\"ok\":false,\"error\":\"Unknown tool: $name\"}" to null
         }
     }
 
-    private fun callOpenAICompatible(
+    /**
+     * Calls an OpenAI-compatible chat completions endpoint with SSE streaming enabled.
+     * Falls back transparently to standard JSON parsing if the server returns a non-stream body.
+     */
+    private fun callOpenAICompatibleStreaming(
         apiUrl: String,
         apiKey: String,
         model: String,
         messages: JSONArray,
-        tools: JSONArray
+        tools: JSONArray,
+        onTextDelta: (String) -> Unit
     ): Pair<JSONObject?, String?> {
         var conn: HttpURLConnection? = null
         return try {
             val payload = JSONObject()
                 .put("model", model)
                 .put("messages", messages)
+                .put("stream", true)
             if (tools.length() > 0) {
                 payload.put("tools", tools)
                 payload.put("tool_choice", "auto")
@@ -422,11 +535,12 @@ object JarvisAgent {
 
             conn = (endpoint.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 20_000
+                connectTimeout = 15_000
                 readTimeout = 45_000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Accept", "text/event-stream, application/json")
+                setRequestProperty("Connection", "keep-alive")
                 setRequestProperty("User-Agent", "JarvisMobile/1.0")
                 setRequestProperty("Authorization", "Bearer $apiKey")
             }
@@ -436,28 +550,114 @@ object JarvisAgent {
             }
 
             val code = conn.responseCode
+            val contentType = conn.contentType.orEmpty().lowercase()
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
-            if (body.isBlank()) {
-                return null to "HTTP $code with empty response body."
+
+            if (code !in 200..299) {
+                val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                val trimmed = body.trim()
+                val errMsg = runCatching {
+                    val obj = if (trimmed.startsWith("[")) JSONArray(trimmed).optJSONObject(0)
+                    else JSONObject(trimmed)
+                    obj?.optJSONObject("error")?.optString("message")
+                }.getOrNull()
+                return null to (errMsg?.let { "API error: ${it.take(260)}" }
+                    ?: "HTTP $code: ${trimmed.take(260)}")
             }
 
+            if (contentType.contains("text/event-stream")) {
+                val contentBuilder = StringBuilder()
+                val toolCallsMap = TreeMap<Int, JSONObject>()
+                val toolArgsMap = TreeMap<Int, StringBuilder>()
+                var extraContent: Any? = null
+
+                stream?.bufferedReader(Charsets.UTF_8)?.use { reader ->
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (!line.startsWith("data:")) continue
+                        val data = line.removePrefix("data:").trim()
+                        if (data.isEmpty() || data == "[DONE]") break
+                        val chunk = runCatching { JSONObject(data) }.getOrNull() ?: continue
+                        val choices = chunk.optJSONArray("choices") ?: continue
+                        if (choices.length() == 0) continue
+                        val delta = choices.optJSONObject(0)?.optJSONObject("delta") ?: continue
+
+                        if (delta.has("extra_content")) {
+                            extraContent = delta.opt("extra_content")
+                        }
+                        if (delta.has("content") && !delta.isNull("content")) {
+                            val text = delta.optString("content", "")
+                            if (text.isNotEmpty()) {
+                                contentBuilder.append(text)
+                                if (toolCallsMap.isEmpty()) {
+                                    onTextDelta(text)
+                                }
+                            }
+                        }
+
+                        val tcArr = delta.optJSONArray("tool_calls") ?: continue
+                        for (i in 0 until tcArr.length()) {
+                            val part = tcArr.optJSONObject(i) ?: continue
+                            val idx = part.optInt("index", i)
+                            val acc = toolCallsMap.getOrPut(idx) {
+                                JSONObject()
+                                    .put("type", "function")
+                                    .put("function", JSONObject().put("name", "").put("arguments", ""))
+                            }
+                            if (part.has("id") && !part.isNull("id")) {
+                                acc.put("id", part.optString("id"))
+                            }
+                            if (part.has("extra_content")) {
+                                acc.put("extra_content", part.opt("extra_content"))
+                            }
+                            val fnPart = part.optJSONObject("function")
+                            if (fnPart != null) {
+                                val fnAcc = acc.getJSONObject("function")
+                                if (fnPart.has("name") && !fnPart.isNull("name")) {
+                                    val prev = fnAcc.optString("name", "")
+                                    fnAcc.put("name", prev + fnPart.optString("name", ""))
+                                }
+                                if (fnPart.has("arguments") && !fnPart.isNull("arguments")) {
+                                    val sb = toolArgsMap.getOrPut(idx) { StringBuilder() }
+                                    sb.append(fnPart.optString("arguments", ""))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val assembled = JSONObject().put("role", "assistant")
+                if (contentBuilder.isNotEmpty()) {
+                    assembled.put("content", contentBuilder.toString())
+                }
+                if (extraContent != null) {
+                    assembled.put("extra_content", extraContent)
+                }
+                if (toolCallsMap.isNotEmpty()) {
+                    val outArr = JSONArray()
+                    for ((idx, tc) in toolCallsMap) {
+                        val argsStr = toolArgsMap[idx]?.toString().orEmpty()
+                        tc.getJSONObject("function").put("arguments", argsStr.ifEmpty { "{}" })
+                        outArr.put(tc)
+                    }
+                    assembled.put("tool_calls", outArr)
+                }
+                return assembled to null
+            }
+
+            // Fallback: non-streaming JSON body
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+            if (body.isBlank()) return null to "HTTP $code with empty response body."
             val trimmed = body.trim()
             val parsed = when {
                 trimmed.startsWith("{") -> JSONObject(trimmed)
-                trimmed.startsWith("[") -> {
-                    val arr = JSONArray(trimmed)
-                    val first = arr.optJSONObject(0)
-                    first ?: return null to "HTTP $code: ${trimmed.take(260)}"
-                }
+                trimmed.startsWith("[") -> JSONArray(trimmed).optJSONObject(0)
+                    ?: return null to "HTTP $code: ${trimmed.take(260)}"
                 else -> return null to "HTTP $code: ${trimmed.take(260)}"
             }
-
-            if (code !in 200..299 && parsed.optJSONObject("error") == null) {
-                return null to "HTTP $code: ${trimmed.take(260)}"
-            }
-
-            parsed to null
+            val message = parsed.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+                ?: return null to "API error: ${(parsed.optJSONObject("error")?.optString("message") ?: parsed.toString()).take(260)}"
+            return message to null
         } catch (t: Throwable) {
             null to "Endpoint error (${t.javaClass.simpleName}): ${t.message ?: "unknown"}"
         } finally {

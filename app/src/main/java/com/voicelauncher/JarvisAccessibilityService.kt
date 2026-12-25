@@ -60,11 +60,11 @@ class JarvisAccessibilityService : AccessibilityService() {
 
             if (text.isNotEmpty() || desc.isNotEmpty() || clickable || editable) {
                 val id = nextId++
-                val obj = JSONObject()
-                    .put("id", id)
-                    .put("class", node.className?.toString()?.substringAfterLast('.') ?: "")
-                    .put("clickable", clickable)
-                    .put("editable", editable)
+                val cls = node.className?.toString()?.substringAfterLast('.').orEmpty()
+                val obj = JSONObject().put("id", id)
+                if (cls.isNotEmpty()) obj.put("class", cls)
+                if (clickable) obj.put("clickable", true)
+                if (editable) obj.put("editable", true)
                 if (text.isNotEmpty()) obj.put("text", text.take(80))
                 if (desc.isNotEmpty()) obj.put("desc", desc.take(80))
                 array.put(obj)
@@ -89,7 +89,9 @@ class JarvisAccessibilityService : AccessibilityService() {
         var next = 1
         fun walk(n: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
             if (n == null) return null
-            val shown = n.text?.toString()?.trim().orEmpty().isNotEmpty() || n.contentDescription?.toString()?.trim().orEmpty().isNotEmpty() || n.isClickable || n.isEditable
+            val shown = n.text?.toString()?.trim().orEmpty().isNotEmpty() ||
+                n.contentDescription?.toString()?.trim().orEmpty().isNotEmpty() ||
+                n.isClickable || n.isEditable
             if (shown && next++ == id) return AccessibilityNodeInfo.obtain(n)
             for (i in 0 until n.childCount) walk(n.getChild(i))?.let { return it }
             return null
@@ -101,18 +103,29 @@ class JarvisAccessibilityService : AccessibilityService() {
         var current = findSnapshotNode(id) ?: return false
         val owned = mutableListOf<AccessibilityNodeInfo>()
         var depth = 0
-        while (!current.isClickable && current.parent != null && depth++ < 4) {
+        while (!current.isClickable && depth++ < 4) {
+            val parent = current.parent ?: break
             owned.add(current)
-            current = current.parent ?: break
+            current = parent
         }
-        return try { current.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
-        finally { owned.forEach { it.recycle() }; current.recycle() }
+        return try {
+            current.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        } finally {
+            owned.forEach { it.recycle() }
+            current.recycle()
+        }
     }
 
     fun typeText(id: Int, text: String): Boolean {
         val target = findSnapshotNode(id) ?: return false
-        val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
-        return try { target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) } finally { target.recycle() }
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        return try {
+            target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        } finally {
+            target.recycle()
+        }
     }
 
     fun submit(): Boolean {
