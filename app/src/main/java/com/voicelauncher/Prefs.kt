@@ -16,16 +16,29 @@ object Prefs {
     private const val KEY_API_URL = "api_url"
     private const val KEY_API_KEY = "api_key"
     private const val KEY_MODEL = "model_name"
+    private const val KEY_LIVE_MODEL = "live_model_name"
     private const val KEY_VOICE_REPLY = "voice_reply_enabled"
     private const val KEY_WHISPER_VARIANT = "whisper_variant"
+    private const val KEY_STT_MODE = "stt_mode"
+    private const val KEY_CLOUD_STT_URL = "cloud_stt_url"
+    private const val KEY_CLOUD_STT_MODEL = "cloud_stt_model"
+    private const val KEY_CLOUD_STT_API_KEY = "cloud_stt_api_key"
     private const val KEY_ALIAS = "jarvis_api_key_v1"
     private const val ENC_PREFIX = "enc:"
     private const val GCM_IV_LEN = 12
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
 
     const val DEFAULT_WAKE_WORD = "jarvis"
+    const val RECOMMENDED_AI_PROVIDER = "Google AI Studio"
+    const val RECOMMENDED_LIVE_MODEL = "gemini-4-live"
+    const val LIVE_MODEL_GA = "gemini-live-1"
     const val DEFAULT_API_URL = "https://openrouter.ai/api/v1/chat/completions"
     const val DEFAULT_MODEL = "google/gemini-2.5-flash"
+
+    const val STT_MODE_OFFLINE = "offline"
+    const val STT_MODE_CLOUD = "cloud"
+    const val DEFAULT_CLOUD_STT_URL = "https://api.openai.com/v1/audio/transcriptions"
+    const val DEFAULT_CLOUD_STT_MODEL = "whisper-1"
 
     private fun sp(ctx: Context) = ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)
 
@@ -47,15 +60,15 @@ object Prefs {
     }
 
     @Synchronized
-    fun getApiKey(ctx: Context): String {
+    private fun getEncryptedSecret(ctx: Context, prefKey: String): String {
         val prefs = sp(ctx)
-        val stored = prefs.getString(KEY_API_KEY, "").orEmpty()
+        val stored = prefs.getString(prefKey, "").orEmpty()
         if (stored.isBlank()) return ""
 
         // Legacy plaintext key: migrate cleanly without attempting Base64 decode first
         if (!stored.startsWith(ENC_PREFIX)) {
             val plain = stored.trim()
-            runCatching { setApiKey(ctx, plain) }
+            runCatching { setEncryptedSecret(ctx, prefKey, plain) }
             return plain
         }
 
@@ -63,7 +76,7 @@ object Prefs {
             val payload = stored.removePrefix(ENC_PREFIX)
             val bytes = Base64.decode(payload, Base64.NO_WRAP)
             if (bytes.size <= GCM_IV_LEN) {
-                prefs.edit().remove(KEY_API_KEY).apply()
+                prefs.edit().remove(prefKey).apply()
                 return ""
             }
             val iv = bytes.copyOfRange(0, GCM_IV_LEN)
@@ -74,11 +87,11 @@ object Prefs {
             }
         } catch (_: javax.crypto.AEADBadTagException) {
             // Keystore key regenerated / corrupted ciphertext
-            prefs.edit().remove(KEY_API_KEY).apply()
+            prefs.edit().remove(prefKey).apply()
             ""
         } catch (_: IllegalArgumentException) {
             // Invalid Base64 ciphertext
-            prefs.edit().remove(KEY_API_KEY).apply()
+            prefs.edit().remove(prefKey).apply()
             ""
         } catch (_: Exception) {
             // Transient Keystore failure — do not wipe stored key
@@ -87,19 +100,31 @@ object Prefs {
     }
 
     @Synchronized
-    fun setApiKey(ctx: Context, key: String) {
+    private fun setEncryptedSecret(ctx: Context, prefKey: String, key: String) {
         val trimmed = key.trim()
         if (trimmed.isBlank()) {
-            sp(ctx).edit().remove(KEY_API_KEY).apply()
+            sp(ctx).edit().remove(prefKey).apply()
             return
         }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, secretKey())
         val packed = cipher.iv + cipher.doFinal(trimmed.toByteArray(Charsets.UTF_8))
         sp(ctx).edit()
-            .putString(KEY_API_KEY, ENC_PREFIX + Base64.encodeToString(packed, Base64.NO_WRAP))
+            .putString(prefKey, ENC_PREFIX + Base64.encodeToString(packed, Base64.NO_WRAP))
             .apply()
     }
+
+    @Synchronized
+    fun getApiKey(ctx: Context): String = getEncryptedSecret(ctx, KEY_API_KEY)
+
+    @Synchronized
+    fun setApiKey(ctx: Context, key: String) = setEncryptedSecret(ctx, KEY_API_KEY, key)
+
+    @Synchronized
+    fun getCloudSttApiKey(ctx: Context): String = getEncryptedSecret(ctx, KEY_CLOUD_STT_API_KEY)
+
+    @Synchronized
+    fun setCloudSttApiKey(ctx: Context, key: String) = setEncryptedSecret(ctx, KEY_CLOUD_STT_API_KEY, key)
 
     fun getWakeWord(ctx: Context): String =
         RustBridge.nativeNormalize(sp(ctx).getString(KEY_WAKE_WORD, DEFAULT_WAKE_WORD).orEmpty())
@@ -123,6 +148,13 @@ object Prefs {
     fun setModel(ctx: Context, model: String) =
         sp(ctx).edit().putString(KEY_MODEL, model.trim()).apply()
 
+    fun getLiveModel(ctx: Context): String =
+        sp(ctx).getString(KEY_LIVE_MODEL, RECOMMENDED_LIVE_MODEL).orEmpty()
+            .ifBlank { RECOMMENDED_LIVE_MODEL }
+
+    fun setLiveModel(ctx: Context, model: String) =
+        sp(ctx).edit().putString(KEY_LIVE_MODEL, model.trim()).apply()
+
     fun isVoiceReplyEnabled(ctx: Context): Boolean =
         sp(ctx).getBoolean(KEY_VOICE_REPLY, true)
 
@@ -135,4 +167,27 @@ object Prefs {
 
     fun setWhisperVariantId(ctx: Context, id: String) =
         sp(ctx).edit().putString(KEY_WHISPER_VARIANT, id).apply()
+
+    fun getSttMode(ctx: Context): String =
+        sp(ctx).getString(KEY_STT_MODE, STT_MODE_OFFLINE).orEmpty()
+            .takeIf { it == STT_MODE_CLOUD } ?: STT_MODE_OFFLINE
+
+    fun setSttMode(ctx: Context, mode: String) {
+        val clean = if (mode == STT_MODE_CLOUD) STT_MODE_CLOUD else STT_MODE_OFFLINE
+        sp(ctx).edit().putString(KEY_STT_MODE, clean).apply()
+    }
+
+    fun getCloudSttUrl(ctx: Context): String =
+        sp(ctx).getString(KEY_CLOUD_STT_URL, DEFAULT_CLOUD_STT_URL).orEmpty()
+            .ifBlank { DEFAULT_CLOUD_STT_URL }
+
+    fun setCloudSttUrl(ctx: Context, url: String) =
+        sp(ctx).edit().putString(KEY_CLOUD_STT_URL, url.trim()).apply()
+
+    fun getCloudSttModel(ctx: Context): String =
+        sp(ctx).getString(KEY_CLOUD_STT_MODEL, DEFAULT_CLOUD_STT_MODEL).orEmpty()
+            .ifBlank { DEFAULT_CLOUD_STT_MODEL }
+
+    fun setCloudSttModel(ctx: Context, model: String) =
+        sp(ctx).edit().putString(KEY_CLOUD_STT_MODEL, model.trim()).apply()
 }

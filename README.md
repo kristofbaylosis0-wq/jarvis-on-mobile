@@ -1,25 +1,32 @@
 # Jarvis on Mobile
 
-**Jarvis on Mobile** is an open-source, **Android-only** (`minSdk 26`, `targetSdk 36`, `compileSdk 37`) voice-first AI assistant that lives quietly on your phone. Say your wake word and it listens completely offline, runs a fast local speech-to-text pipeline, thinks with any OpenAI-compatible AI model (cloud or local), speaks back with a built-in offline voice, and can actually operate your phone—opening apps, firing Android intents, reading and tapping screens, or calling remote MCP tools.
+**Jarvis on Mobile** is an open-source, **Android-only** (`minSdk 26`, `targetSdk 36`, `compileSdk 37`) voice-first AI assistant that lives quietly on your phone. Say your wake word and it listens completely offline, runs a fast local (or pluggable cloud) speech-to-text pipeline, thinks with any OpenAI-compatible AI model—or **Google AI Studio (`gemini-4-live`, recommended)**—speaks back with a built-in offline voice, and can actually operate your phone: opening apps, firing Android intents, reading and tapping screens, or calling remote MCP tools.
 
 Built with **Kotlin** and a **Rust JNI core** (`rust_core`). Licensed under the **Apache License 2.0**.
 
 > **Platform note:** Android only—no Windows, Linux, macOS, or iOS builds. Tested on Infinix Note 50 Pro (Android 16 / XOS).
 
+## Recommended Setup (Fastest & Free Tier)
+
+- **Recommended AI Provider:** **Google AI Studio**
+- **Recommended Real-Time Model:** **`gemini-4-live`** *(Free Tier: 65,000 TPM, no RPM/RPD cap listed; data on Free Tier may be used to improve Google products)*
+- **Production GA alternative:** **`gemini-live-1`** *(Free Tier: 5 RPM / 65,000 TPM / 20 RPD, 5 concurrent sessions; implicit context caching on paid tier)*
+- **Cloud Speech-to-Text (optional):** Plug in any OpenAI-compatible `/v1/audio/transcriptions` endpoint (e.g. Groq, OpenAI, or a local Faster-Whisper server) via `CloudSttClient` + encrypted Keystore API key in `Prefs`—with automatic fallback to offline Whisper `small`.
+
 ## A Note from Me
 
-> *hi. owner here. ima be completely honest. every single code segment and everything was vibe coded. I know nothing about code. this is the best I can do. this took a few days to be honest. the idea was from openAI skydive. what if a Android AI could control your phone and do things for you? then. this project was born. here's the stats
-> time took: 4 days and only a few hours in real work time
-> money used: 0. everything was coded by Gemini tasks helium on the free plan. a little bit of antigravity helium. and a little bit of sonnet 5.6 Claude.
-> next plans for the project? I don't know. this might be the end of this project or I'll continue updating this. but it's pretty much all done. *
+> *hi. owner here. ima be completely honest. every single code segment and everything was vibe coded. I know nothing about code. this is the best I can do. this took a few days to be honest. the idea was from openAI skydive. what if a Android AI could control your phone and do things for you? then. this project was born. here's the stats*
+> *time took: 4 days and only a few hours in real work time*
+> *money used: 0. everything was coded by Gemini tasks helium on the free plan. a little bit of antigravity helium. and a little bit of sonnet 5.6 Claude.*
+> *next plans for the project? I don't know. this might be the end of this project or I'll continue updating this. but it's pretty much all done.*
 
 ## What It Does
 
 Say *"Jarvis, search YouTube for lo-fi beats"* or *"Jarvis, set a 10-minute timer"* and Jarvis handles the full loop hands-free:
 
 1. **Always-on offline wake listener (Stage 1)** — Speech-gated Whisper `tiny.en` (~104 MB int8) stays local on your phone with zero cloud audio uploads and zero chime.
-2. **Accurate local transcription (Stage 2)** — Once woken, Whisper `small.en` (English-only) or `small` (multilingual) (~375 MB int8) transcribes your command via `sherpa-onnx`—fast enough for mobile CPUs while keeping high accuracy.
-3. **AI reasoning & streaming tool loop** — Sends the text (and only requested screen context) to your configured OpenAI-compatible endpoint over HTTPS (or `http://localhost` for local servers like Ollama). Supports multi-step tool calling (`open_intent`, UI automation, and Remote MCP).
+2. **Accurate transcription (Stage 2)** — Offline Whisper `small.en` (English-only) or `small` (multilingual) (~375 MB int8) via `sherpa-onnx`, **or** plug in any OpenAI-compatible **cloud STT** endpoint (`CloudSttClient`).
+3. **AI reasoning & streaming tool loop** — Sends the text (and only requested screen context) to your configured OpenAI-compatible endpoint over HTTPS (or `http://localhost` for local servers like Ollama). Recommended real-time model: **`gemini-4-live`** on **Google AI Studio**.
 4. **Instant voice replies** — Streams responses over SSE sentence-by-sentence directly into the bundled **offline Piper TTS** voice (`vits-piper-en_GB-alan-medium`, with Android TTS fallback), while pausing the mic so it never triggers on its own voice.
 
 ### Example Things You Can Ask
@@ -51,7 +58,7 @@ Say *"Jarvis, search YouTube for lo-fi beats"* or *"Jarvis, set a 10-minute time
   - **Chat v2**: Arc-reactor hero card, chamfered glowing message bubbles, bot avatar badge, and docked capsule composer.
   - **Setup v2**: Dedicated holographic cards for Wake Listener, HUD Overlay & Voice, AI Brain, System & Permissions, and Remote MCP Servers.
   - **Listening Overlay**: System-level floating HUD with angular `J` emblem, stepped bevel frame, and 41-bar audio-reactive equalizer.
-- **2-Stage Offline Voice Pipeline** — Whisper `tiny.en` wake listener + selectable `small.en` (English-only) or `small` (multilingual) command model via `sherpa-onnx`. Upgrading automatically cleans up old `medium` folders to reclaim storage.
+- **2-Stage Voice Pipeline (Offline + Optional Cloud STT)** — Whisper `tiny.en` wake listener + selectable `small.en` (English-only) or `small` (multilingual) command model via `sherpa-onnx`, plus pluggable OpenAI-compatible cloud STT (`CloudSttClient.kt`) with Keystore-encrypted API keys and offline fallback.
 - **Bundled Offline Piper TTS + SSE Streaming** — Works offline out of the box with zero extra voice download, streaming sentences as soon as they arrive from the LLM.
 - **Remote MCP (Streamable HTTP) + OAuth 2.1**
   - Zero-dependency JSON-RPC 2.0 client supporting `application/json` and `text/event-stream` (SSE) with `Mcp-Session-Id` tracking.
@@ -68,7 +75,7 @@ Say *"Jarvis, search YouTube for lo-fi beats"* or *"Jarvis, set a 10-minute time
 | **Architecture** | `arm64-v8a` or `armeabi-v7a` | `arm64-v8a` (mid-range or flagship SoC) | On-device Rust DSP + `sherpa-onnx` int8 models run on CPU. |
 | **RAM** | 4 GB | 6 GB+ | Holds Stage 1 Whisper `tiny.en` (~104 MB), Stage 2 Whisper `small` (~375 MB), and Piper TTS in memory. |
 | **Free Storage** | ~650 MB | 1 GB+ | Covers APK (with bundled Piper voice), `tiny.en` (~104 MB), and `small.en` or `small` (~375 MB). |
-| **Internet** | Offline for wake / STT / TTS | Active connection for AI & MCP | Needed for OpenAI-compatible AI backends and Remote MCP tools. |
+| **Internet** | Offline for wake / STT / TTS | Active connection for AI & MCP | Needed for OpenAI-compatible AI backends, Google AI Studio (`gemini-4-live`), cloud STT, and Remote MCP tools. |
 
 > **Sideload tip (Android 13+):** Installing an APK directly from a browser or file manager triggers Android's **Restricted Settings** lock, which grays out the Accessibility toggle until you open **App Info → ⋮ → Allow restricted settings**. Installing through a session-based installer like **Obtainium** or `adb install` avoids that lock.
 
@@ -78,7 +85,7 @@ Core features—voice chat, `open_intent`, `open_app`, `play_music`, timers/alar
 
 | Permission | Required or Optional | Why It's Needed | OS & OEM Differences |
 | --- | --- | --- | --- |
-| **Microphone** (`RECORD_AUDIO`) | **Required** (for voice) | Captures audio locally for wake-word detection (`tiny.en`) and command transcription (`small`). | **Android 12+:** Shows the system mic indicator and privacy toggle. **Chinese OEMs (HyperOS, ColorOS, OriginOS, MagicOS):** May mute background mic unless **Autostart** and unrestricted battery are enabled. |
+| **Microphone** (`RECORD_AUDIO`) | **Required** (for voice) | Captures audio locally for wake-word detection (`tiny.en`) and command transcription (`small` or optional cloud STT). | **Android 12+:** Shows the system mic indicator and privacy toggle. **Chinese OEMs (HyperOS, ColorOS, OriginOS, MagicOS):** May mute background mic unless **Autostart** and unrestricted battery are enabled. |
 | **Notifications** (`POST_NOTIFICATIONS`) | **Required** (Android 13+) | Keeps the foreground wake-word service alive and surfaces status notifications. | **Android 13+:** Must be granted on first launch. **HyperOS / ColorOS / FuntouchOS:** Blocking notifications can cause the OS to terminate the background listener. |
 | **Accessibility Service** | **Optional** (UI automation) | Lets Jarvis inspect screen layout (`read_screen`), click/type (`click_element`, `type_text`), scroll, go Back/Home, and take opt-in screenshots (`see_screen`). | **Android 13+ (all phones):** Locked behind **Restricted Settings** on direct browser/file-manager sideloads (**App Info → ⋮ → Allow restricted settings**). **HyperOS / MIUI, ColorOS, OriginOS, MagicOS, XOS:** Add multi-second confirmation dialogs and may silently unbind Accessibility after memory cleanup unless battery optimization is disabled. |
 | **Display Over Other Apps** (`SYSTEM_ALERT_WINDOW`) | **Optional** | Draws the floating Stark-HUD orb and live captions over other apps. | **Xiaomi HyperOS / MIUI:** Requires **two** toggles—standard *Display over other apps* **and** *Display pop-up windows while running in the background* inside App Permissions. **ColorOS / OriginOS / FuntouchOS:** Often blocked by default for sideloaded APKs; if denied, voice replies still work without the floating orb. |
@@ -93,23 +100,23 @@ Core features—voice chat, `open_intent`, `open_app`, `play_music`, timers/alar
 
 ## Security & Privacy Model
 
-- **Local audio processing**: Microphone audio stays on-device for wake-word detection and Whisper transcription. Only the transcribed text (and screen context/screenshots when an agent tool explicitly requests them) is sent to your configured AI endpoint.
-- **Encrypted secrets at rest**: API keys, MCP bearer tokens, OAuth access/refresh tokens, and metadata are encrypted with **Android Keystore (`AES/GCM/NoPadding`)**.
+- **Local audio by default**: Microphone audio stays on-device for wake-word detection and Whisper transcription unless you opt into cloud STT. Only the transcribed text (and screen context/screenshots when an agent tool explicitly requests them) is sent to your configured AI endpoint.
+- **Encrypted secrets at rest**: AI API keys, cloud STT API keys, MCP bearer tokens, OAuth access/refresh tokens, and metadata are encrypted with **Android Keystore (`AES/GCM/NoPadding`)**.
 - **No cloud backups**: `android:allowBackup="false"` prevents encrypted secrets from being restored without their device-bound key.
-- **HTTPS enforced**: Remote AI and MCP endpoints must use `https://` (`http://` is permitted only for `localhost`, `127.0.0.1`, or `::1`). Embedded URL credentials (`user:pass@host`) are rejected.
+- **HTTPS enforced**: Remote AI, cloud STT, and MCP endpoints must use `https://` (`http://` is permitted only for `localhost`, `127.0.0.1`, or `::1`). Embedded URL credentials (`user:pass@host`) are rejected.
 - **Disabled by default**: Newly added MCP servers stay `enabled = false` until explicitly enabled.
 - **Fail-closed approval**: Unhandled or timed-out MCP tool requests are automatically denied.
 - **Hardened automation**: `shizuku_shell` stays disabled.
 
-> **Heads up:** Avoid sending passwords, payment details, or private messages to cloud AI endpoints.
+> **Heads up:** Avoid sending passwords, payment details, or private messages to cloud AI endpoints (note that Google AI Studio Free Tier data may be used to improve Google products).
 
 ## Setup on Device
 
-1. Grab the latest debug APK from [GitHub Actions](https://github.com/kristofbaylosis0-wq/jarvis-on-mobile/actions) (on Android 13+, install via **Obtainium** or `adb install` to skip *Restricted Settings*).
+1. Grab the latest APK from [GitHub Releases](https://github.com/kristofbaylosis0-wq/jarvis-on-mobile/releases) or [GitHub Actions](https://github.com/kristofbaylosis0-wq/jarvis-on-mobile/actions) (on Android 13+, install via **Obtainium** or `adb install` to skip *Restricted Settings*).
 2. Open the **Setup** tab:
    - **Silent Wake Listener**: Grant Microphone + Notification permissions, set your wake word (e.g. `jarvis`), and tap **Start Silent Listener**.
    - **HUD Overlay & Voice**: Optionally grant *Display over other apps* and toggle **Jarvis Voice Reply (TTS)**.
-   - **AI Brain**: Enter your OpenAI-compatible endpoint URL, model name, and API key (optional for `localhost`).
+   - **AI Brain**: Configure your provider—**Google AI Studio** with **`gemini-4-live`** is recommended (or any OpenAI-compatible endpoint / local `localhost` server).
    - **System & Permissions**: Download Stage 1 `tiny.en` (~104 MB) + Stage 2 Whisper `small.en` or `small` (~375 MB), and configure Accessibility / Shizuku / Battery optimization as needed.
    - **Remote MCP Servers**: Add an HTTPS MCP endpoint (saved disabled by default). Tap **OAuth** to sign in via `jarvismobile://oauth/callback` or supply a Bearer token, then tap **Enable**.
 
@@ -121,6 +128,8 @@ Core features—voice chat, `open_intent`, `open_app`, `play_music`, timers/alar
 | `HudV2Views.kt` / `HudDrawables.kt` | Custom Canvas/Drawable Stark-HUD backdrop, reactor frames, tabs, composer, and buttons |
 | `JarvisOrbView.kt` | Audio-reactive arc-reactor centerpiece and listening orb |
 | `ModelManager.kt` / `WhisperTranscriber.kt` | Stage 1 `tiny.en` + Stage 2 `small.en` / `small` downloader and `sherpa-onnx` wrapper |
+| `CloudSttClient.kt` | Zero-dependency OpenAI-compatible `/v1/audio/transcriptions` client (WAV PCM-16 upload, HTTPS-enforced) |
+| `Prefs.kt` | Keystore AES-GCM secret storage, `gemini-4-live` default live model, and cloud STT config |
 | `JarvisSpeaker.kt` | Bundled offline Piper TTS + Android TTS fallback with SSE sentence streaming queue |
 | `JarvisAgent.kt` | OpenAI-compatible streaming chat completions loop and tool dispatch |
 | `JarvisAccessibilityService.kt` | Compact `read_screen` JSON, click/type/scroll/navigation, and opt-in `see_screen` |
