@@ -271,7 +271,7 @@ object JarvisAgent {
             return if (ShizukuHelper.forceStop(match.packageName)) {
                 "Closed ${match.label} (Shizuku)."
             } else {
-                "Couldn't close ${match.label} — enable Shizuku in Setup."
+                "Couldn't close ${match.label} — enable optional Shizuku in Setup for elevated force-stop."
             }
         }
 
@@ -431,6 +431,12 @@ object JarvisAgent {
             }
             "close_app" -> {
                 val appName = args.optString("app_name")
+                if (!ShizukuHelper.hasPermission()) {
+                    return JSONObject()
+                        .put("ok", false)
+                        .put("error", "close_app requires optional Shizuku elevated permission (enable it in Setup).")
+                        .toString() to null
+                }
                 val match = AppMatcher.findBestMatch(appName, AppMatcher.loadLaunchableApps(context))
                 val res = if (match == null) "{\"ok\":false,\"error\":\"App not found: $appName\"}"
                 else {
@@ -438,6 +444,18 @@ object JarvisAgent {
                     "{\"ok\":$ok,\"label\":\"${match.label}\"}"
                 }
                 res to null
+            }
+            "tap_xy" -> {
+                if (!ShizukuHelper.hasPermission()) {
+                    return JSONObject()
+                        .put("ok", false)
+                        .put("error", "tap_xy requires optional Shizuku elevated permission; use click_element via Accessibility instead.")
+                        .toString() to null
+                }
+                val x = args.optInt("x", -1)
+                val y = args.optInt("y", -1)
+                val ok = ShizukuHelper.tapXY(x, y)
+                attachScreenSnapshot("{\"ok\":$ok,\"x\":$x,\"y\":$y}") to null
             }
             "read_screen" -> {
                 val svc = JarvisAccessibilityService.instance

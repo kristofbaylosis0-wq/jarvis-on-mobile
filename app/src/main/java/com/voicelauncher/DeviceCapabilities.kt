@@ -117,23 +117,23 @@ object DeviceCapabilities {
         if (!installed) {
             return CapabilityItem(
                 id = "shizuku",
-                title = "Shizuku",
+                title = "Shizuku (Optional)",
                 required = false,
                 status = Status.UNAVAILABLE,
-                detail = "Optional & not installed (used only for force-stop)"
+                detail = "Optional elevated perms: force-stop & raw tap_xy (not required)"
             )
         }
         val alive = runCatching { ShizukuHelper.isBinderAlive() }.getOrDefault(false)
         val granted = alive && runCatching { ShizukuHelper.hasPermission() }.getOrDefault(false)
         return CapabilityItem(
             id = "shizuku",
-            title = "Shizuku",
+            title = "Shizuku (Optional)",
             required = false,
             status = if (granted) Status.READY else Status.ACTION_NEEDED,
             detail = when {
-                !alive -> "Installed, not running (start Shizuku first)"
-                !granted -> "Running — tap Grant for optional force-stop"
-                else -> "Ready (optional force-stop)"
+                !alive -> "Optional: start Shizuku for elevated perms (force-stop & tap_xy)"
+                !granted -> "Running — tap Grant for optional elevated perms"
+                else -> "Ready (optional elevated perms: force-stop & tap_xy)"
             }
         )
     }

@@ -317,13 +317,28 @@ fn build_tools_schema() -> Value {
             "type": "function",
             "function": {
                 "name": "close_app",
-                "description": "Force-stop an app by name using Shizuku.",
+                "description": "Force-stop an app by name (requires optional Shizuku elevated permission).",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "app_name": { "type": "string", "description": "App display name to close" }
                     },
                     "required": ["app_name"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "tap_xy",
+                "description": "Tap raw screen coordinates (x, y) via optional Shizuku elevated permission. Use only when click_element fails or UI isn't accessible. Automatically returns the refreshed `screen` tree.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "x": { "type": "integer", "description": "Horizontal pixel coordinate" },
+                        "y": { "type": "integer", "description": "Vertical pixel coordinate" }
+                    },
+                    "required": ["x", "y"]
                 }
             }
         },
@@ -625,8 +640,9 @@ pub extern "system" fn Java_com_voicelauncher_RustBridge_nativeBuildSystemPrompt
     let prompt = format!(
         "You are Jarvis, a concise, fast Android assistant running on the user's phone. \
 Your active wake word is \"{}\". \
-Always prefer one-jump direct tools first: open_intent (for Google/YouTube/Maps search, navigation, https:// URLs, settings, timers, alarms), open_app, play_music, close_app. \
-Action tools (open_intent, open_app, click_element, type_text, submit, scroll_screen, press_back, go_home) automatically return the refreshed `screen` JSON once the UI settles—act directly on that `screen` instead of calling read_screen again after an action. \
+Always prefer one-jump direct tools first: open_intent (for Google/YouTube/Maps search, navigation, https:// URLs, settings, timers, alarms), open_app, play_music. \
+Shizuku is optional and used only for elevated actions (close_app force-stop and tap_xy raw coordinates). \
+Action tools (open_intent, open_app, click_element, type_text, submit, scroll_screen, press_back, go_home, tap_xy) automatically return the refreshed `screen` JSON once the UI settles—act directly on that `screen` instead of calling read_screen again after an action. \
 Use see_screen only when read_screen isn't enough, such as for thumbnails or visual layout. \
 If you are unsure which video matches, ask the user instead of guessing. \
 Ask the user to confirm before sending, buying, or deleting anything. \

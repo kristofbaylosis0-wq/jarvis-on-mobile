@@ -7,6 +7,11 @@ import rikka.shizuku.Shizuku
 import java.io.BufferedReader
 import java.io.InputStreamReader
 
+/**
+ * Optional Shizuku bridge for elevated Android permissions:
+ * force-stopping apps, raw coordinate taps/swipes, and fallback app launches.
+ * Core app launching and Accessibility UI actions work without Shizuku.
+ */
 object ShizukuHelper {
     const val REQUEST_CODE = 1001
 
@@ -29,7 +34,7 @@ object ShizukuHelper {
     }
 
     fun runShell(command: String): Pair<Int, String> {
-        if (!hasPermission()) return -1 to "Shizuku permission not granted"
+        if (!hasPermission()) return -1 to "Optional Shizuku elevated permission not active"
         return try {
             val method = Shizuku::class.java.getDeclaredMethod(
                 "newProcess",
@@ -49,29 +54,45 @@ object ShizukuHelper {
     }
 
     fun forceStop(pkg: String): Boolean {
+        if (!hasPermission()) return false
         if (!Regex("^[a-zA-Z0-9._]+$").matches(pkg)) return false
         return runShell("am force-stop $pkg").first == 0
     }
 
+    /** Elevated raw coordinate tap (optional Shizuku only; for stubborn UI/games). */
+    fun tapXY(x: Int, y: Int): Boolean {
+        if (!hasPermission() || x < 0 || y < 0) return false
+        return runShell("input tap $x $y").first == 0
+    }
+
+    /**
+     * Launches an app using a direct Android Intent first (fastest, zero shell spawn,
+     * works without Shizuku). Falls back to Shizuku only if the standard launch fails.
+     */
     fun launch(context: Context, pkg: String): Boolean {
         if (!Regex("^[a-zA-Z0-9._]+$").matches(pkg)) return false
-        if (hasPermission()) {
-            val (code, _) = runShell("monkey -p $pkg -c android.intent.category.LAUNCHER 1")
-            if (code == 0) return true
-        }
-        return try {
-            val intent = context.packageManager.getLaunchIntentForPackage(pkg) ?: return false
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-            context.startActivity(intent)
-            true
+        val directOk = try {
+            val intent = context.packageManager.getLaunchIntentForPackage(pkg)
+            if (intent != null) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                context.startActivity(intent)
+                true
+            } else {
+                false
+            }
         } catch (_: Throwable) {
             false
         }
+        if (directOk) return true
+        if (hasPermission()) {
+            return runShell("monkey -p $pkg -c android.intent.category.LAUNCHER 1").first == 0
+        }
+        return false
     }
 
     fun statusText(): String = when {
-        !isBinderAlive() -> "Not running"
-        !hasPermission() -> "Running — tap Grant"
-        else -> "Ready"
+        !isBinderAlive() -> "Not running (optional)"
+        !hasPermission() -> "Running — tap Grant (optional)"
+        else -> "Ready (elevated perms enabled)"
     }
 }
