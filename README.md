@@ -1,6 +1,6 @@
 # Jarvis on Mobile
 
-**Jarvis on Mobile** is an **Android-only** (`minSdk 26`, `targetSdk 36`, `compileSdk 37`) voice-first AI assistant with an always-on offline wake listener, a Stark-inspired holographic HUD, local speech recognition and synthesis, Accessibility automation, optional [Shizuku](https://shizuku.rikka.app/) elevated actions, and **OAuth 2.1 + PKCE** remote MCP tool support.
+**Jarvis on Mobile** is an **Android-only** (`minSdk 26`, `targetSdk 36`, `compileSdk 37`) voice-first AI assistant with an always-on offline wake listener, a Stark-inspired holographic HUD, local speech recognition and synthesis, Accessibility automation, optional [Shizuku](https://github.com/RikkaApps/Shizuku) elevated actions, and **OAuth 2.1 + PKCE** remote MCP tool support.
 
 Built with **Kotlin** and a **Rust JNI core** (`rust_core`). Licensed under the **Apache License 2.0**.
 
@@ -44,7 +44,13 @@ Core features—voice chat, `open_intent`, `open_app`, `play_music`, timers/alar
 | **Accessibility Service** | **Optional** (UI automation) | Lets Jarvis inspect screen layout (`read_screen`), click/type (`click_element`, `type_text`), scroll, go Back/Home, and take opt-in screenshots (`see_screen`). | **Android 13+ (all phones):** Locked behind **Restricted Settings** on direct browser/file-manager sideloads (**App Info → ⋮ → Allow restricted settings**). **HyperOS / MIUI, ColorOS, OriginOS, MagicOS, XOS:** Add multi-second confirmation dialogs and may silently unbind Accessibility after memory cleanup unless battery optimization is disabled. |
 | **Display Over Other Apps** (`SYSTEM_ALERT_WINDOW`) | **Optional** | Draws the floating Stark-HUD orb and live captions over other apps. | **Xiaomi HyperOS / MIUI:** Requires **two** toggles—standard *Display over other apps* **and** *Display pop-up windows while running in the background* inside App Permissions. **ColorOS / OriginOS / FuntouchOS:** Often blocked by default for sideloaded APKs; if denied, voice replies still work without the floating orb. |
 | **Battery / Autostart (Unrestricted)** | **Recommended** | Prevents Android Doze and OEM task killers from killing the wake listener. | **Stock Android / Pixel:** Set battery usage to *Unrestricted*. **Xiaomi, Oppo, OnePlus, Realme, Vivo, Honor, Huawei, Infinix/Tecno:** Enable **Autostart / Background Activity** and set battery to *No restrictions* (see [DontKillMyApp](https://dontkillmyapp.com/)). |
-| **Shizuku** | **Optional** (power users) | Enables elevated actions (`force-stop` via `close_app` and raw coordinate taps via `tap_xy`) without root. | Uses **Wireless Debugging** (Android 11+) or ADB (Android 8–10). **HyperOS / MIUI:** Enable *USB debugging (Security settings)* in Developer Options for simulated taps. **ColorOS / Realme UI:** Disable *Permission Monitoring* in Developer Options if Shizuku taps fail. |
+| **Shizuku** | **Optional** (power users) | Enables elevated actions (`force-stop` via `close_app` and raw coordinate taps via `tap_xy`) without root. | Uses **Wireless Debugging** (Android 11+) or ADB (Android 8–10). See the [Shizuku setup guide](https://shizuku.rikka.app/guide/setup.html) & [RikkaApps/Shizuku](https://github.com/RikkaApps/Shizuku). **HyperOS / MIUI:** Enable *USB debugging (Security settings)* in Developer Options for simulated taps. **ColorOS / Realme UI:** Disable *Permission Monitoring* in Developer Options if Shizuku taps fail. |
+
+### Setting up Shizuku (Optional)
+
+1. Install Shizuku from the [RikkaApps/Shizuku GitHub repository](https://github.com/RikkaApps/Shizuku) (or follow the official [Shizuku setup guide](https://shizuku.rikka.app/guide/setup.html)).
+2. Start Shizuku using **Wireless Debugging** (Android 11+), **ADB from a computer** (Android 8–10), or root.
+3. Open **Jarvis on Mobile → Setup → System & Permissions**, tap **Shizuku (Optional)**, and grant permission when prompted.
 
 ## Security Model
 
