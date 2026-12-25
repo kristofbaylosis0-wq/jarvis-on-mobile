@@ -29,18 +29,18 @@ object ModelManager {
     ) {
         EN(
             id = "en",
-            label = "English-only (medium.en)",
-            repoUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-medium.en/resolve/main/",
-            folderName = "whisper-medium-en",
-            prefix = "medium.en",
+            label = "English-only (small.en)",
+            repoUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small.en/resolve/main/",
+            folderName = "whisper-small-en",
+            prefix = "small.en",
             language = "en"
         ),
         MULTI(
             id = "multi",
-            label = "Multilingual (medium)",
-            repoUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-medium/resolve/main/",
-            folderName = "whisper-medium",
-            prefix = "medium",
+            label = "Multilingual (small)",
+            repoUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main/",
+            folderName = "whisper-small",
+            prefix = "small",
             language = ""
         );
 
@@ -78,7 +78,7 @@ object ModelManager {
     }
 
     private fun deleteOtherWhisperDirs(context: Context, keep: WhisperVariant) {
-        val obsolete = listOf("whisper-base-en", "whisper-small-en") +
+        val obsolete = listOf("whisper-base-en", "whisper-medium-en", "whisper-medium") +
             WhisperVariant.entries.filter { it != keep }.map { it.folderName }
         obsolete.forEach { name ->
             val oldDir = File(context.filesDir, name)

@@ -7,7 +7,7 @@ import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig
 import java.io.File
 
-/** Offline Whisper transcriber via sherpa-onnx (Stage 1 tiny.en or Stage 2 medium). */
+/** Offline Whisper transcriber via sherpa-onnx (Stage 1 tiny.en or Stage 2 small). */
 class WhisperTranscriber(
     dir: File,
     prefix: String,
@@ -16,7 +16,7 @@ class WhisperTranscriber(
 ) {
     private val recognizer: OfflineRecognizer
 
-    /** Loads the user's selected Stage 2 Whisper medium variant (English-only or multilingual). */
+    /** Loads the user's selected Stage 2 Whisper small variant (English-only or multilingual). */
     constructor(context: Context) : this(
         dir = ModelManager.getWhisperDir(context, ModelManager.getSelectedVariant(context)),
         prefix = ModelManager.getSelectedVariant(context).prefix,
