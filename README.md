@@ -8,7 +8,10 @@ Built with **Kotlin** and a **Rust JNI core** (`rust_core`). Licensed under the 
 
 ## A Note from Me
 
-> *Write your honest thoughts about the project here—why you built Jarvis on Mobile, what's working well, what's still rough around the edges, and where you want to take it next.*
+> *hi. owner here. ima be completely honest. every single code segment and everything was vibe coded. I know nothing about code. this is the best I can do. this took a few days to be honest. the idea was from openAI skydive. what if a Android AI could control your phone and do things for you? then. this project was born. here's the stats
+> time took: 4 days and only a few hours in real work time
+> money used: 0. everything was coded by Gemini tasks helium on the free plan. a little bit of antigravity helium. and a little bit of sonnet 5.6 Claude.
+> next plans for the project? I don't know. this might be the end of this project or I'll continue updating this. but it's pretty much all done. *
 
 ## What It Does
 
