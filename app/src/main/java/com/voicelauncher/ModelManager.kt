@@ -77,7 +77,7 @@ object ModelManager {
         }
     }
 
-    private fun isVoskReady(context: Context): Boolean {
+    fun isVoskReady(context: Context): Boolean {
         val dir = getModelDir(context)
         return dir.exists() && File(dir, "am").exists() && File(dir, "conf").exists()
     }
