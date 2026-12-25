@@ -6,6 +6,10 @@ Built with **Kotlin** and a **Rust JNI core** (`rust_core`). Licensed under the 
 
 > **Platform note:** Android only—no Windows, Linux, macOS, or iOS builds. Tested on Infinix Note 50 Pro (Android 16 / XOS).
 
+## A Note from Me
+
+> *Write your honest thoughts about the project here—why you built Jarvis on Mobile, what's working well, what's still rough around the edges, and where you want to take it next.*
+
 ## What It Does
 
 Say *"Jarvis, search YouTube for lo-fi beats"* or *"Jarvis, set a 10-minute timer"* and Jarvis handles the full loop hands-free:
