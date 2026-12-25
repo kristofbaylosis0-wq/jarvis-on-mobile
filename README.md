@@ -1,19 +1,51 @@
 # Jarvis on Mobile
 
-**Jarvis on Mobile** is an **Android-only** (`minSdk 26`, `targetSdk 36`, `compileSdk 37`) voice-first AI assistant with an always-on offline wake listener, a Stark-inspired holographic HUD, local speech recognition and synthesis, Accessibility automation, optional [Shizuku](https://github.com/RikkaApps/Shizuku) elevated actions, and **OAuth 2.1 + PKCE** remote MCP tool support.
+**Jarvis on Mobile** is an open-source, **Android-only** (`minSdk 26`, `targetSdk 36`, `compileSdk 37`) voice-first AI assistant that lives quietly on your phone. Say your wake word and it listens completely offline, runs a fast local speech-to-text pipeline, thinks with any OpenAI-compatible AI model (cloud or local), speaks back with a built-in offline voice, and can actually operate your phone—opening apps, firing Android intents, reading and tapping screens, or calling remote MCP tools.
 
 Built with **Kotlin** and a **Rust JNI core** (`rust_core`). Licensed under the **Apache License 2.0**.
 
+> **Platform note:** Android only—no Windows, Linux, macOS, or iOS builds. Tested on Infinix Note 50 Pro (Android 16 / XOS).
+
+## What It Does
+
+Say *"Jarvis, search YouTube for lo-fi beats"* or *"Jarvis, set a 10-minute timer"* and Jarvis handles the full loop hands-free:
+
+1. **Always-on offline wake listener (Stage 1)** — Speech-gated Whisper `tiny.en` (~104 MB int8) stays local on your phone with zero cloud audio uploads and zero chime.
+2. **Accurate local transcription (Stage 2)** — Once woken, Whisper `small.en` (English-only) or `small` (multilingual) (~375 MB int8) transcribes your command via `sherpa-onnx`—fast enough for mobile CPUs while keeping high accuracy.
+3. **AI reasoning & streaming tool loop** — Sends the text (and only requested screen context) to your configured OpenAI-compatible endpoint over HTTPS (or `http://localhost` for local servers like Ollama). Supports multi-step tool calling (`open_intent`, UI automation, and Remote MCP).
+4. **Instant voice replies** — Streams responses over SSE sentence-by-sentence directly into the bundled **offline Piper TTS** voice (`vits-piper-en_GB-alan-medium`, with Android TTS fallback), while pausing the mic so it never triggers on its own voice.
+
+### Example Things You Can Ask
+
+- *"Jarvis, search Google for today's weather."* (uses `open_intent` in one jump)
+- *"Jarvis, navigate to the nearest coffee shop."* (`maps_navigate`)
+- *"Jarvis, play some jazz on Spotify."* (`play_music`)
+- *"Jarvis, set a 15-minute timer."* (`set_timer`)
+- *"Jarvis, open Chrome and read what's on the screen."* (`open_app` + `read_screen`)
+- *"Jarvis, tap the search bar and type mechanical keyboards."* (`click_element` + `type_text`)
+- *"Jarvis, force-stop Instagram."* (optional Shizuku `close_app`)
+
+## Built-In Tools & Capabilities
+
+| Tool | What It Does | Requires |
+| --- | --- | --- |
+| `open_intent` | One-jump Android intents: Google Search, YouTube Search, Maps Search/Navigation, `https://` URLs, Settings, Timers, Alarms | Nothing extra |
+| `open_app` / `play_music` | Launches installed apps (direct Intent first) and triggers music playback | Nothing extra |
+| `read_screen` | Returns compact Accessibility JSON of visible UI elements (auto-bundled after action tools) | Accessibility Service |
+| `click_element` / `type_text` / `submit` | Finds and interacts with on-screen buttons, labels, and text fields | Accessibility Service |
+| `scroll_screen` / `press_back` / `go_home` | Navigates inside and between apps | Accessibility Service |
+| `see_screen` | Opt-in screenshot capture via `AccessibilityService.takeScreenshot()` | Accessibility Service |
+| `close_app` / `tap_xy` | Force-stops apps and sends raw coordinate taps | Shizuku (Optional) |
+| `mcp__<server>__<tool>` | Calls tools on any connected Remote MCP server (with fail-closed approval) | Remote MCP server |
+
 ## Features
 
-- **2-Stage Offline Wake Word & Speech-to-Text** — Speech-gated Whisper `tiny.en` wake listener (~104 MB int8) paired with Whisper `small.en` (English-only) or `small` (multilingual) command transcription (~375 MB int8) via `sherpa-onnx`. Zero chime, configurable wake word applied live.
-- **Bundled Offline Voice Reply (TTS)** — Built-in Piper TTS (`vits-piper-en_GB-alan-medium`) bundled in APK assets with Android TTS fallback and **SSE sentence-by-sentence streaming** for low-latency spoken replies.
 - **Stark-HUD Interface**
   - **Chat v2**: Arc-reactor hero card, chamfered glowing message bubbles, bot avatar badge, and docked capsule composer.
-  - **Setup v2**: Holographic emblem cards for Wake Listener, HUD Overlay & Voice, AI Brain, Android-only System & Permissions, and Remote MCP Servers.
+  - **Setup v2**: Dedicated holographic cards for Wake Listener, HUD Overlay & Voice, AI Brain, System & Permissions, and Remote MCP Servers.
   - **Listening Overlay**: System-level floating HUD with angular `J` emblem, stepped bevel frame, and 41-bar audio-reactive equalizer.
-- **OpenAI-Compatible AI Brain** — Works with any OpenAI-compatible chat completions endpoint (cloud or local `localhost` servers like Ollama) with SSE streaming and tool-calling loops.
-- **Android Automation** — One-jump `open_intent` shortcuts (Google Search, YouTube Search, Maps Search/Navigation, HTTPS URLs, Settings, Timers, Alarms), **Accessibility Service** (`read_screen`, `click_element`, `type_text`, `scroll_screen`, `press_back`, `go_home`, opt-in `see_screen`), and **optional Shizuku** (`force-stop`, raw `tap_xy`). Privileged shell execution stays disabled for safety.
+- **2-Stage Offline Voice Pipeline** — Whisper `tiny.en` wake listener + selectable `small.en` (English-only) or `small` (multilingual) command model via `sherpa-onnx`. Upgrading automatically cleans up old `medium` folders to reclaim storage.
+- **Bundled Offline Piper TTS + SSE Streaming** — Works offline out of the box with zero extra voice download, streaming sentences as soon as they arrive from the LLM.
 - **Remote MCP (Streamable HTTP) + OAuth 2.1**
   - Zero-dependency JSON-RPC 2.0 client supporting `application/json` and `text/event-stream` (SSE) with `Mcp-Session-Id` tracking.
   - **OAuth 2.1 + mandatory PKCE (`S256`)** with RFC 9728 Protected Resource discovery, RFC 8414 / OIDC Authorization Server discovery, Dynamic Client Registration (RFC 7591), CSRF `state` verification, RFC 9207 `iss` checks, and automatic `refresh_token` rotation.
@@ -52,18 +84,21 @@ Core features—voice chat, `open_intent`, `open_app`, `play_music`, timers/alar
 2. Start Shizuku using **Wireless Debugging** (Android 11+), **ADB from a computer** (Android 8–10), or root.
 3. Open **Jarvis on Mobile → Setup → System & Permissions**, tap **Shizuku (Optional)**, and grant permission when prompted.
 
-## Security Model
+## Security & Privacy Model
 
+- **Local audio processing**: Microphone audio stays on-device for wake-word detection and Whisper transcription. Only the transcribed text (and screen context/screenshots when an agent tool explicitly requests them) is sent to your configured AI endpoint.
 - **Encrypted secrets at rest**: API keys, MCP bearer tokens, OAuth access/refresh tokens, and metadata are encrypted with **Android Keystore (`AES/GCM/NoPadding`)**.
-- **No cloud backups**: `android:allowBackup="false"`.
+- **No cloud backups**: `android:allowBackup="false"` prevents encrypted secrets from being restored without their device-bound key.
 - **HTTPS enforced**: Remote AI and MCP endpoints must use `https://` (`http://` is permitted only for `localhost`, `127.0.0.1`, or `::1`). Embedded URL credentials (`user:pass@host`) are rejected.
 - **Disabled by default**: Newly added MCP servers stay `enabled = false` until explicitly enabled.
 - **Fail-closed approval**: Unhandled or timed-out MCP tool requests are automatically denied.
 - **Hardened automation**: `shizuku_shell` stays disabled.
 
+> **Heads up:** Avoid sending passwords, payment details, or private messages to cloud AI endpoints.
+
 ## Setup on Device
 
-1. Install the APK (tested on Infinix Note 50 Pro, Android 16 / XOS; use **Obtainium** or `adb install` on Android 13+ to avoid Restricted Settings).
+1. Grab the latest debug APK from [GitHub Actions](https://github.com/kristofbaylosis0-wq/jarvis-on-mobile/actions) (on Android 13+, install via **Obtainium** or `adb install` to skip *Restricted Settings*).
 2. Open the **Setup** tab:
    - **Silent Wake Listener**: Grant Microphone + Notification permissions, set your wake word (e.g. `jarvis`), and tap **Start Silent Listener**.
    - **HUD Overlay & Voice**: Optionally grant *Display over other apps* and toggle **Jarvis Voice Reply (TTS)**.
@@ -87,14 +122,11 @@ Core features—voice chat, `open_intent`, `open_app`, `play_music`, timers/alar
 | `McpOAuthManager.kt` | OAuth 2.1 + PKCE (`S256`) discovery, DCR, callback validation, and token refresh |
 | `McpApprovalManager.kt` / `McpApprovalDialog.kt` | Fail-closed approval bridge and Stark-HUD permission dialog |
 | `McpManager.kt` | Tool discovery, namespacing, allowlist checks, and execution |
+| `rust_core/` | JNI-backed Rust audio DSP, normalization, app matching, tool schemas, and system prompt |
 
-## Build & Documentation
+## Build from Source
 
-- Remote MCP overview: [`docs/MCP.md`](docs/MCP.md)
-- Release checklist: [`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md)
-- Contributing & security: [`CONTRIBUTING.md`](CONTRIBUTING.md), [`SECURITY.md`](SECURITY.md)
-
-Build via Gradle:
+Requirements: Android SDK platform/build tools for API 37, JDK 17, Gradle, Rust stable with Android targets `aarch64-linux-android` and `armv7-linux-androideabi`, and `cargo-ndk`.
 
 ```bash
 cd rust_core
@@ -104,6 +136,20 @@ cd ..
 ```
 
 > Release builds should be signed with your own keystore stored outside git. Never commit signing keys, API keys, or OAuth tokens.
+
+## Documentation & Contributing
+
+- Remote MCP overview: [`docs/MCP.md`](docs/MCP.md)
+- Release checklist: [`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md)
+- Contributing & security: [`CONTRIBUTING.md`](CONTRIBUTING.md), [`SECURITY.md`](SECURITY.md)
+
+## Known Limitations
+
+- Android only; no desktop or iOS support.
+- Chat history is kept in memory and resets on process restart.
+- Accessibility automation depends on target-app UI structure.
+- Offline model downloads do not yet verify pinned SHA-256 checksums.
+- Pre-release debug APKs only—no production signing pipeline yet.
 
 ## License
 
