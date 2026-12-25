@@ -19,9 +19,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.abs
-import kotlin.math.sqrt
 
 class VoiceWakeService : Service() {
 
@@ -123,6 +122,8 @@ class VoiceWakeService : Service() {
                 }
 
                 val buf = ByteArray(3200) // 0.1 s of audio
+                val metricsBuf = FloatArray(9) // reused in Rust: [level, band0..band7]
+                val bandsBuf = FloatArray(8)
                 val preRoll = ArrayDeque<ByteArray>() // last 2 s of audio
                 val wakeUtterance = ArrayList<ByteArray>()
                 val command = ArrayList<ByteArray>()
@@ -141,7 +142,15 @@ class VoiceWakeService : Service() {
                 while (running.get() && !Thread.currentThread().isInterrupted) {
                     val read = audio.read(buf, 0, buf.size)
                     if (read <= 0) continue
-                    pushAudioMetrics(buf, read)
+
+                    // Single zero-allocation Rust pass computes RMS, orb level, and 8 bands
+                    val rms = RustBridge.nativeAnalyzePcmChunk(buf, read, metricsBuf)
+
+                    // Only push orb StateFlow updates when active or audio isn't dead quiet
+                    if (capturing || ChatStore.orbState.value != "idle" || rms > 0.008f) {
+                        System.arraycopy(metricsBuf, 1, bandsBuf, 0, 8)
+                        ChatStore.setAudioMetrics(metricsBuf[0], bandsBuf)
+                    }
 
                     // Do not listen to Jarvis's own voice
                     if (ChatStore.orbState.value == "speaking") {
@@ -153,7 +162,6 @@ class VoiceWakeService : Service() {
                     }
 
                     val chunk = buf.copyOf(read)
-                    val (rms, _) = loudness(chunk)
 
                     if (!capturing) {
                         val current = Prefs.getWakeWord(this).lowercase()
@@ -196,7 +204,8 @@ class VoiceWakeService : Service() {
                             continue
                         }
 
-                        val wakeText = wakeWhisper.transcribe(toFloats(wakeUtterance), SAMPLE_RATE)
+                        val wakeSamples = toFloats(wakeUtterance)
+                        val wakeText = wakeWhisper.transcribe(wakeSamples, SAMPLE_RATE)
                         val confirmed = confirmAndStripWakeWord(wakeText, wakeWord)
                         if (confirmed == null) {
                             wakeUtterance.clear()
@@ -208,7 +217,7 @@ class VoiceWakeService : Service() {
                             // Wake word + command spoken together: refine with Stage 2 medium
                             ChatStore.setStatus("Understanding…")
                             JarvisOverlayService.update(this, status = "Understanding…")
-                            val fullText = whisper.transcribe(toFloats(wakeUtterance), SAMPLE_RATE)
+                            val fullText = whisper.transcribe(wakeSamples, SAMPLE_RATE)
                             wakeUtterance.clear()
                             preRoll.clear()
                             val refined = confirmAndStripWakeWord(fullText, wakeWord) ?: confirmed
@@ -271,7 +280,10 @@ class VoiceWakeService : Service() {
                         continue
                     }
 
-                    val cmd = stripWakeWord(text, wakeWord)
+                    val cmd = confirmAndStripWakeWord(text, wakeWord)
+                        ?: RustBridge.nativeNormalize(text).let {
+                            if (it in listOf("hey", "hi", "ok", "okay")) "" else it
+                        }
                     capturing = false
                     if (cmd.isBlank()) {
                         ChatStore.setOrbState("idle")
@@ -313,95 +325,27 @@ class VoiceWakeService : Service() {
         }
     }
 
-    /**
-     * Verifies Whisper actually heard [wakeWord] (or a close spelling).
-     * Returns null if not heard, "" if only the wake word was heard, or the remaining command.
-     */
+    /** Delegates wake-word confirmation and stripping to Rust. */
     private fun confirmAndStripWakeWord(text: String, wakeWord: String): String? {
-        val norm = text.lowercase()
-            .replace(Regex("[,.!?\"']"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-        if (norm.isEmpty()) return null
-        val words = norm.split(" ")
-        val idx = words.indexOfFirst { matchesWakeWord(it, wakeWord) }
-        if (idx == -1) return null
-
-        val after = words.subList(idx + 1, words.size).joinToString(" ").trim()
-        val beforeTokens = if (idx > 0 && words[idx - 1] in listOf("hey", "hi", "ok", "okay")) {
-            words.subList(0, idx - 1)
-        } else {
-            words.subList(0, idx)
+        return try {
+            val obj = JSONObject(RustBridge.nativeConfirmWakeWord(text, wakeWord))
+            if (obj.optBoolean("matched", false)) obj.optString("command", "") else null
+        } catch (_: Throwable) {
+            null
         }
-        val before = beforeTokens.joinToString(" ").trim()
-        val cmd = after.ifBlank { before }
-        return if (cmd in listOf("hey", "hi", "ok", "okay")) "" else cmd
     }
 
-    private fun stripWakeWord(text: String, wakeWord: String): String {
-        val confirmed = confirmAndStripWakeWord(text, wakeWord)
-        if (confirmed != null) return confirmed
-        val norm = text.lowercase()
-            .replace(Regex("[,.!?\"']"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-        return if (norm in listOf("hey", "hi", "ok", "okay")) "" else norm
-    }
-
-    private fun matchesWakeWord(token: String, wakeWord: String): Boolean {
-        if (token == wakeWord) return true
-        if (wakeWord == "jarvis" && token in setOf(
-                "jarves", "jarvus", "jervis", "jarviz", "jarviss",
-                "jarvas", "jervus", "garvis", "javis", "charvis", "harvis"
-            )
-        ) return true
-        val maxDist = if (wakeWord.length >= 6) 2 else 1
-        return token.length >= maxOf(3, wakeWord.length - 2) &&
-            editDistance(token, wakeWord) <= maxDist
-    }
-
-    private fun editDistance(a: String, b: String): Int {
-        val dp = IntArray(b.length + 1) { it }
-        for (i in 1..a.length) {
-            var prev = dp[0]
-            dp[0] = i
-            for (j in 1..b.length) {
-                val temp = dp[j]
-                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
-                dp[j] = minOf(dp[j] + 1, dp[j - 1] + 1, prev + cost)
-                prev = temp
-            }
-        }
-        return dp[b.length]
-    }
-
-    private fun sampleAt(b: ByteArray, i: Int): Int =
-        (b[i * 2 + 1].toInt() shl 8) or (b[i * 2].toInt() and 0xFF)
-
-    /** Returns RMS and peak, both from 0 to 1. */
-    private fun loudness(b: ByteArray): Pair<Float, Float> {
-        val n = b.size / 2
-        if (n == 0) return 0f to 0f
-        var sum = 0.0
-        var max = 0
-        for (i in 0 until n) {
-            val s = sampleAt(b, i)
-            sum += s.toDouble() * s
-            max = maxOf(max, abs(s))
-        }
-        return (sqrt(sum / n) / 32768.0).toFloat() to max / 32768f
-    }
-
-    /** Joins the chunks and gently normalizes a quiet command (capped at 2x). */
+    /** Joins PCM chunks and normalizes them in Rust (capped at 2x gain). */
     private fun toFloats(chunks: List<ByteArray>): FloatArray {
-        val out = FloatArray(chunks.sumOf { it.size / 2 })
-        var n = 0
-        for (c in chunks) for (i in 0 until c.size / 2) out[n++] = sampleAt(c, i) / 32768f
-        var max = 0.01f
-        for (v in out) max = maxOf(max, abs(v))
-        val gain = (0.9f / max).coerceIn(1f, 2f)
-        for (i in out.indices) out[i] *= gain
-        return out
+        var total = 0
+        for (c in chunks) total += c.size
+        val joined = ByteArray(total)
+        var offset = 0
+        for (c in chunks) {
+            System.arraycopy(c, 0, joined, offset, c.size)
+            offset += c.size
+        }
+        return RustBridge.nativeNormalizePcmToFloats(joined)
     }
 
     private fun onWakeActivated() {
@@ -410,38 +354,6 @@ class VoiceWakeService : Service() {
         ChatStore.setStatus("Wake word heard — listening…")
         updateNotification("Listening for command…")
         JarvisOverlayService.show(this)
-    }
-
-    private fun pushAudioMetrics(buf: ByteArray, length: Int) {
-        val sampleCount = length / 2
-        if (sampleCount <= 0) return
-
-        var sumSq = 0.0
-        val bands = FloatArray(8)
-        val bandSize = maxOf(1, sampleCount / 8)
-
-        var prevSample = 0
-        for (i in 0 until sampleCount) {
-            val lo = buf[i * 2].toInt() and 0xFF
-            val hi = buf[i * 2 + 1].toInt()
-            val sample = (hi shl 8) or lo
-            val norm = sample / 32768.0
-            sumSq += norm * norm
-
-            // Mix amplitude & delta so higher-tone speech lights up outer wave bands
-            val delta = abs(sample - prevSample) / 32768.0
-            prevSample = sample
-            val bandIdx = (i / bandSize).coerceAtMost(7)
-            val energy = (abs(norm) * 0.65 + delta * 0.85).toFloat()
-            if (energy > bands[bandIdx]) bands[bandIdx] = energy
-        }
-
-        val rms = sqrt(sumSq / sampleCount).toFloat()
-        val boostedLevel = (rms * 5.2f).coerceIn(0f, 1f)
-        for (b in bands.indices) {
-            bands[b] = (bands[b] * 2.6f).coerceIn(0f, 1f)
-        }
-        ChatStore.setAudioMetrics(boostedLevel, bands)
     }
 
     private fun buildNotification(text: String): Notification {

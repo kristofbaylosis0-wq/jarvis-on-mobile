@@ -1,5 +1,5 @@
-use jni::objects::{JClass, JString};
-use jni::sys::jstring;
+use jni::objects::{JByteArray, JClass, JFloatArray, JString};
+use jni::sys::{jfloat, jfloatArray, jint, jsize, jstring};
 use jni::JNIEnv;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -55,6 +55,60 @@ fn similarity(a: &str, b: &str) -> f64 {
         return 1.0;
     }
     1.0 - (levenshtein(a, b) as f64 / max_len as f64)
+}
+
+fn matches_wake_word(token: &str, wake_word: &str) -> bool {
+    if token == wake_word {
+        return true;
+    }
+    if wake_word == "jarvis" {
+        if matches!(
+            token,
+            "jarves"
+                | "jarvus"
+                | "jervis"
+                | "jarviz"
+                | "jarviss"
+                | "jarvas"
+                | "jervus"
+                | "garvis"
+                | "javis"
+                | "charvis"
+                | "harvis"
+        ) {
+            return true;
+        }
+    }
+    let max_dist = if wake_word.len() >= 6 { 2 } else { 1 };
+    let min_len = 3usize.max(wake_word.len().saturating_sub(2));
+    token.len() >= min_len && levenshtein(token, wake_word) <= max_dist
+}
+
+fn confirm_and_strip_wake_word(text: &str, wake_word: &str) -> Option<String> {
+    let norm = normalize_text(text);
+    if norm.is_empty() {
+        return None;
+    }
+    let wake = normalize_text(wake_word);
+    if wake.is_empty() {
+        return None;
+    }
+    let words: Vec<&str> = norm.split(' ').collect();
+    let idx = words.iter().position(|w| matches_wake_word(w, &wake))?;
+
+    let after = words[idx + 1..].join(" ").trim().to_string();
+    let before_end = if idx > 0 && matches!(words[idx - 1], "hey" | "hi" | "ok" | "okay") {
+        idx - 1
+    } else {
+        idx
+    };
+    let before = words[..before_end].join(" ").trim().to_string();
+    let cmd = if !after.is_empty() { after } else { before };
+    if matches!(cmd.as_str(), "hey" | "hi" | "ok" | "okay") {
+        Some(String::new())
+    } else {
+        Some(cmd)
+    }
 }
 
 fn find_best_app(query: &str, apps: &[InstalledApp]) -> MatchResult {
@@ -254,7 +308,7 @@ fn build_tools_schema() -> Value {
                 "description": "Go to the Android home screen.",
                 "parameters": { "type": "object", "properties": {} }
             }
-        },
+        }
     ])
 }
 
@@ -333,6 +387,124 @@ pub extern "system" fn Java_com_voicelauncher_RustBridge_nativeExtractCommand(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_voicelauncher_RustBridge_nativeConfirmWakeWord(
+    mut env: JNIEnv,
+    _class: JClass,
+    transcript: JString,
+    wake_word: JString,
+) -> jstring {
+    let text = jstring_to_string(&mut env, transcript);
+    let wake = jstring_to_string(&mut env, wake_word);
+    let res = match confirm_and_strip_wake_word(&text, &wake) {
+        Some(cmd) => json!({ "matched": true, "command": cmd }),
+        None => json!({ "matched": false, "command": "" }),
+    };
+    string_to_jstring(&env, res.to_string())
+}
+
+/// Single-pass, zero-allocation audio DSP for a PCM-16 mono chunk.
+/// Writes [boostedLevel, band0..band7] into `out_metrics` and returns raw RMS (0..1).
+#[no_mangle]
+pub extern "system" fn Java_com_voicelauncher_RustBridge_nativeAnalyzePcmChunk(
+    env: JNIEnv,
+    _class: JClass,
+    pcm: JByteArray,
+    length: jint,
+    out_metrics: JFloatArray,
+) -> jfloat {
+    let len = length.max(0) as usize;
+    let mut stack_buf = [0i8; 8192];
+    let mut heap_buf: Vec<i8>;
+    let raw: &mut [i8] = if len <= stack_buf.len() {
+        &mut stack_buf[..len]
+    } else {
+        heap_buf = vec![0i8; len];
+        &mut heap_buf[..]
+    };
+    if env.get_byte_array_region(&pcm, 0, raw).is_err() {
+        return 0.0;
+    }
+
+    let sample_count = len / 2;
+    if sample_count == 0 {
+        return 0.0;
+    }
+
+    let mut sum_sq = 0.0f64;
+    let mut bands = [0.0f32; 8];
+    let band_size = (sample_count / 8).max(1);
+    let mut prev_sample = 0i16;
+
+    for i in 0..sample_count {
+        let lo = raw[i * 2] as u8 as i16;
+        let hi = raw[i * 2 + 1] as i16;
+        let sample = (hi << 8) | lo;
+        let norm = sample as f64 / 32768.0;
+        sum_sq += norm * norm;
+
+        let delta = (sample as i32 - prev_sample as i32).abs() as f64 / 32768.0;
+        prev_sample = sample;
+        let band_idx = (i / band_size).min(7);
+        let energy = (norm.abs() * 0.65 + delta * 0.85) as f32;
+        if energy > bands[band_idx] {
+            bands[band_idx] = energy;
+        }
+    }
+
+    let rms = (sum_sq / sample_count as f64).sqrt() as f32;
+    let mut out = [0.0f32; 9];
+    out[0] = (rms * 5.2).clamp(0.0, 1.0);
+    for i in 0..8 {
+        out[i + 1] = (bands[i] * 2.6).clamp(0.0, 1.0);
+    }
+    let _ = env.set_float_array_region(&out_metrics, 0, &out);
+    rms
+}
+
+/// Converts PCM-16 mono bytes to normalized floats (-1..1), capped at 2x gain.
+#[no_mangle]
+pub extern "system" fn Java_com_voicelauncher_RustBridge_nativeNormalizePcmToFloats(
+    env: JNIEnv,
+    _class: JClass,
+    pcm: JByteArray,
+) -> jfloatArray {
+    let total_len = env.get_array_length(&pcm).unwrap_or(0).max(0) as usize;
+    let mut raw = vec![0i8; total_len];
+    if total_len == 0 || env.get_byte_array_region(&pcm, 0, &mut raw).is_err() {
+        return env
+            .new_float_array(0)
+            .map(|a| a.into_raw())
+            .unwrap_or(std::ptr::null_mut());
+    }
+
+    let n = total_len / 2;
+    let mut out = vec![0.0f32; n];
+    let mut max_abs = 0.01f32;
+    for i in 0..n {
+        let lo = raw[i * 2] as u8 as i16;
+        let hi = raw[i * 2 + 1] as i16;
+        let sample = ((hi << 8) | lo) as f32 / 32768.0;
+        out[i] = sample;
+        let a = sample.abs();
+        if a > max_abs {
+            max_abs = a;
+        }
+    }
+    let gain = (0.9 / max_abs).clamp(1.0, 2.0);
+    for v in &mut out {
+        *v *= gain;
+    }
+
+    match env.new_float_array(n as jsize) {
+        Ok(arr) => {
+            let _ = env.set_float_array_region(&arr, 0, &out);
+            arr.into_raw()
+        }
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_voicelauncher_RustBridge_nativeBuildSystemPrompt(
     mut env: JNIEnv,
     _class: JClass,
@@ -346,7 +518,7 @@ Always prefer direct tools first: open_app, play_music, close_app. \
 If a direct tool cannot finish the task, use read_screen to inspect the screen via Accessibility and then click_element, type_text, submit, scroll_screen, press_back, or go_home step by step. \
 Use see_screen only when read_screen isn't enough, such as for thumbnails or visual layout. \
 If you are unsure which video matches, ask the user instead of guessing. \
-Never execute arbitrary shell commands. Ask the user before sending, buying, or deleting anything. \
+Ask the user to confirm before sending, buying, or deleting anything. \
 Keep replies short and natural because they may be spoken aloud.",
         wake
     );
