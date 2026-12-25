@@ -16,13 +16,25 @@ object JarvisAgent {
 
     private const val MAX_TOOL_STEPS = 50
 
-    suspend fun handleUserRequest(context: Context, userText: String) = withContext(Dispatchers.IO) {
+    suspend fun handleUserRequest(
+        context: Context,
+        userText: String,
+        prelaunchedAppLabel: String? = null
+    ) = withContext(Dispatchers.IO) {
         ChatStore.add("user", userText)
 
         // Instant local fallback when no API key is configured
         val apiKey = Prefs.getApiKey(context).trim()
         if (apiKey.isBlank()) {
-            val quick = tryLocalQuickCommand(context, userText)
+            val quick = if (prelaunchedAppLabel != null &&
+                RustBridge.nativeNormalize(userText).let {
+                    it.startsWith("open ") || it.startsWith("launch ") || it.startsWith("start ")
+                }
+            ) {
+                "Opened $prelaunchedAppLabel."
+            } else {
+                tryLocalQuickCommand(context, userText)
+            }
             ChatStore.add("assistant", quick)
             JarvisSpeaker.speak(context, quick)
             return@withContext
@@ -43,9 +55,28 @@ object JarvisAgent {
             builtInTools
         }
 
+        val userContent = if (prelaunchedAppLabel != null) {
+            waitForScreenToLoad(initialDelayMs = 200L, settleQuietMs = 280L, maxWaitMs = 1_500L)
+            val screenDump = JarvisAccessibilityService.instance?.dumpScreenJson()
+            val note = buildString {
+                append(userText)
+                append("\n\n[Fast-path: ")
+                append(prelaunchedAppLabel)
+                append(" was already launched while the user was speaking.")
+                if (screenDump != null) {
+                    append(" Current screen: ")
+                    append(screenDump)
+                }
+                append("]")
+            }
+            note
+        } else {
+            userText
+        }
+
         val conversation = JSONArray()
             .put(JSONObject().put("role", "system").put("content", systemPrompt))
-            .put(JSONObject().put("role", "user").put("content", userText))
+            .put(JSONObject().put("role", "user").put("content", userContent))
 
         for (step in 1..MAX_TOOL_STEPS) {
             val (responseJson, errText) = callOpenAICompatible(
@@ -98,13 +129,46 @@ object JarvisAgent {
                         .put("tool_call_id", callId)
                         .put("content", result)
                 )
-                delay(350)
             }
         }
 
         val maxMsg = "Reached max tool steps for this request."
         ChatStore.add("assistant", maxMsg)
         JarvisSpeaker.speak(context, maxMsg)
+    }
+
+    private suspend fun waitForScreenToLoad(
+        initialDelayMs: Long = 220L,
+        settleQuietMs: Long = 300L,
+        maxWaitMs: Long = 1_800L
+    ) {
+        val svc = JarvisAccessibilityService.instance
+        if (svc == null) {
+            delay(initialDelayMs)
+            return
+        }
+        val start = System.currentTimeMillis()
+        delay(initialDelayMs)
+        while (System.currentTimeMillis() - start < maxWaitMs) {
+            val quietFor = System.currentTimeMillis() - svc.lastEventTimeMs
+            if (quietFor >= settleQuietMs) return
+            delay(100L)
+        }
+    }
+
+    /** Appends a fresh Accessibility screen dump to action tool results to halve LLM round-trips. */
+    private suspend fun attachScreenSnapshot(baseJson: String, initialDelayMs: Long = 220L): String {
+        val svc = JarvisAccessibilityService.instance ?: return baseJson
+        waitForScreenToLoad(initialDelayMs = initialDelayMs)
+        return try {
+            val obj = JSONObject(baseJson)
+            if (obj.optBoolean("ok", true)) {
+                obj.put("screen", JSONObject(svc.dumpScreenJson()))
+            }
+            obj.toString()
+        } catch (_: Throwable) {
+            baseJson
+        }
     }
 
     private fun tryLocalQuickCommand(context: Context, text: String): String {
@@ -144,11 +208,12 @@ object JarvisAgent {
             "open_app" -> {
                 val appName = args.optString("app_name")
                 val match = AppMatcher.findBestMatch(appName, AppMatcher.loadLaunchableApps(context))
-                if (match == null) "{\"ok\":false,\"error\":\"App not found: $appName\"}"
+                val res = if (match == null) "{\"ok\":false,\"error\":\"App not found: $appName\"}"
                 else {
                     val ok = ShizukuHelper.launch(context, match.packageName)
                     "{\"ok\":$ok,\"label\":\"${match.label}\",\"package\":\"${match.packageName}\"}"
                 }
+                attachScreenSnapshot(res, initialDelayMs = 450L)
             }
             "play_music" -> {
                 val query = args.optString("query").trim().take(200)
@@ -178,27 +243,33 @@ object JarvisAgent {
                 val svc = JarvisAccessibilityService.instance
                     ?: return "{\"ok\":false,\"error\":\"Accessibility Service not enabled\"}"
                 val ok = svc.clickNode(args.optInt("id", -1))
-                "{\"ok\":$ok}"
+                attachScreenSnapshot("{\"ok\":$ok}")
             }
             "type_text" -> {
                 val svc = JarvisAccessibilityService.instance
                     ?: return "{\"ok\":false,\"error\":\"Accessibility Service not enabled\"}"
                 val ok = svc.typeText(args.optInt("id", -1), args.optString("text"))
-                "{\"ok\":$ok}"
+                attachScreenSnapshot("{\"ok\":$ok}", initialDelayMs = 150L)
+            }
+            "submit" -> {
+                val svc = JarvisAccessibilityService.instance
+                    ?: return "{\"ok\":false,\"error\":\"Accessibility Service not enabled\"}"
+                val ok = svc.submit()
+                attachScreenSnapshot("{\"ok\":$ok}", initialDelayMs = 300L)
             }
             "scroll_screen" -> {
                 val svc = JarvisAccessibilityService.instance
                     ?: return "{\"ok\":false,\"error\":\"Accessibility Service not enabled\"}"
                 val ok = svc.scroll(args.optString("direction", "down"))
-                "{\"ok\":$ok}"
+                attachScreenSnapshot("{\"ok\":$ok}", initialDelayMs = 250L)
             }
             "press_back" -> {
                 val ok = JarvisAccessibilityService.instance?.pressBack() ?: false
-                "{\"ok\":$ok}"
+                attachScreenSnapshot("{\"ok\":$ok}")
             }
             "go_home" -> {
                 val ok = JarvisAccessibilityService.instance?.goHome() ?: false
-                "{\"ok\":$ok}"
+                attachScreenSnapshot("{\"ok\":$ok}", initialDelayMs = 300L)
             }
             "shizuku_shell" -> JSONObject()
                 .put("ok", false)

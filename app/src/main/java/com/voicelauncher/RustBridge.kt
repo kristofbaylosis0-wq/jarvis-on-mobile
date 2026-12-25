@@ -10,6 +10,7 @@ object RustBridge {
     external fun nativeGetToolsJson(): String
     external fun nativeExtractCommand(transcript: String, wakeWord: String, isArmed: Boolean): String
     external fun nativeConfirmWakeWord(transcript: String, wakeWord: String): String
+    external fun nativeExtractEarlyOpenApp(transcript: String): String
     external fun nativeAnalyzePcmChunk(pcm: ByteArray, length: Int, outMetrics: FloatArray): Float
     external fun nativeNormalizePcmToFloats(pcm: ByteArray): FloatArray
     external fun nativeBuildSystemPrompt(wakeWord: String): String

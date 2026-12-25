@@ -13,6 +13,7 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import kotlinx.coroutines.CoroutineScope
@@ -104,6 +105,7 @@ class VoiceWakeService : Service() {
                 ChatStore.setStatus("Loading offline models…")
                 wakeWhisper = WhisperTranscriber.forWakeWord(this)
                 whisper = WhisperTranscriber(this)
+                val cachedApps = AppMatcher.loadLaunchableApps(this)
 
                 var wakeWord = Prefs.getWakeWord(this).lowercase()
 
@@ -135,6 +137,9 @@ class VoiceWakeService : Service() {
                 var heardSpeech = false
                 var total = 0
                 var silent = 0
+                var lastPartialAt = 0
+                var lastTinyMs = 200L // adaptive CPU throttle for streaming partials
+                var earlyOpenedLabel: String? = null
 
                 audio.startRecording()
                 showIdle(wakeWord)
@@ -205,7 +210,9 @@ class VoiceWakeService : Service() {
                         }
 
                         val wakeSamples = toFloats(wakeUtterance)
+                        val t0 = SystemClock.elapsedRealtime()
                         val wakeText = wakeWhisper.transcribe(wakeSamples, SAMPLE_RATE)
+                        lastTinyMs = SystemClock.elapsedRealtime() - t0
                         val confirmed = confirmAndStripWakeWord(wakeText, wakeWord)
                         if (confirmed == null) {
                             wakeUtterance.clear()
@@ -214,6 +221,8 @@ class VoiceWakeService : Service() {
 
                         onWakeActivated()
                         if (confirmed.isNotBlank()) {
+                            // Fast-path: check for safe early open_app before Stage 2 runs
+                            val earlyLabel = tryEarlyLaunch(confirmed, cachedApps)
                             // Wake word + command spoken together: refine with Stage 2 medium
                             ChatStore.setStatus("Understanding…")
                             JarvisOverlayService.update(this, status = "Understanding…")
@@ -222,7 +231,7 @@ class VoiceWakeService : Service() {
                             preRoll.clear()
                             val refined = confirmAndStripWakeWord(fullText, wakeWord) ?: confirmed
                             if (refined.isNotBlank()) {
-                                runCommand(refined)
+                                runCommand(refined, earlyLabel)
                                 continue
                             }
                         } else {
@@ -237,6 +246,8 @@ class VoiceWakeService : Service() {
                         heardSpeech = false
                         total = 0
                         silent = 0
+                        lastPartialAt = 0
+                        earlyOpenedLabel = null
                         continue
                     }
 
@@ -249,8 +260,31 @@ class VoiceWakeService : Service() {
                         silent++
                     }
 
-                    // Stop after 1.2 s of quiet, 5 s of nothing, or 10 s in total
-                    val done = (heardSpeech && silent >= 12) || (!heardSpeech && total >= 50) || total >= 100
+                    // Adaptive streaming partials while speaking (only on fast enough CPUs)
+                    val partialIntervalChunks = when {
+                        lastTinyMs < 250L -> 6   // fast CPU: poll every 0.6 s
+                        lastTinyMs < 550L -> 10  // mid CPU: poll every 1.0 s
+                        else -> 0                // slow CPU: skip mid-sentence partials
+                    }
+                    if (partialIntervalChunks > 0 &&
+                        heardSpeech &&
+                        silent < 6 &&
+                        earlyOpenedLabel == null &&
+                        total - lastPartialAt >= partialIntervalChunks &&
+                        total >= 8
+                    ) {
+                        lastPartialAt = total
+                        val t0 = SystemClock.elapsedRealtime()
+                        val partial = wakeWhisper.transcribe(toFloats(command), SAMPLE_RATE)
+                        lastTinyMs = SystemClock.elapsedRealtime() - t0
+                        if (partial.isNotBlank()) {
+                            JarvisOverlayService.update(this, transcript = partial)
+                            earlyOpenedLabel = tryEarlyLaunch(partial, cachedApps)
+                        }
+                    }
+
+                    // Stop after 1.0 s of quiet, 5 s of nothing, or 10 s in total
+                    val done = (heardSpeech && silent >= 10) || (!heardSpeech && total >= 50) || total >= 100
                     if (!done) continue
 
                     ChatStore.setStatus("Understanding…")
@@ -272,11 +306,14 @@ class VoiceWakeService : Service() {
                             heardSpeech = false
                             total = 0
                             silent = 0
+                            lastPartialAt = 0
+                            earlyOpenedLabel = null
                             JarvisOverlayService.update(this, status = "Listening")
                             continue
                         }
                         capturing = false
-                        runCommand(confirmed)
+                        runCommand(confirmed, earlyOpenedLabel)
+                        earlyOpenedLabel = null
                         continue
                     }
 
@@ -284,13 +321,15 @@ class VoiceWakeService : Service() {
                         ?: RustBridge.nativeNormalize(text).let {
                             if (it in listOf("hey", "hi", "ok", "okay")) "" else it
                         }
+                    val prelaunched = earlyOpenedLabel
+                    earlyOpenedLabel = null
                     capturing = false
                     if (cmd.isBlank()) {
                         ChatStore.setOrbState("idle")
                         JarvisOverlayService.scheduleHide(this, 800L)
                         showIdle(wakeWord)
                     } else {
-                        runCommand(cmd)
+                        runCommand(cmd, prelaunched)
                     }
                 }
             } catch (t: Throwable) {
@@ -306,16 +345,29 @@ class VoiceWakeService : Service() {
         }, "JarvisWakeWorker").also { it.start() }
     }
 
+    /**
+     * Speculatively launches a safe, clearly requested app while the user is still talking.
+     * Uses Rust for fast intent extraction and skips on negations/corrections.
+     */
+    private fun tryEarlyLaunch(partialText: String, apps: List<InstalledApp>): String? {
+        val candidate = RustBridge.nativeExtractEarlyOpenApp(partialText)
+        if (candidate.isBlank()) return null
+        val match = AppMatcher.findBestMatch(candidate, apps) ?: return null
+        if (!ShizukuHelper.launch(this, match.packageName)) return null
+        JarvisOverlayService.update(this, status = "Opening ${match.label}…", transcript = partialText)
+        return match.label
+    }
+
     private fun showIdle(wakeWord: String) {
         ChatStore.setStatus("Listening silently for \"$wakeWord\"")
         updateNotification("Listening silently for \"$wakeWord\"")
     }
 
-    private fun runCommand(cmd: String) {
+    private fun runCommand(cmd: String, prelaunchedAppLabel: String? = null) {
         ChatStore.setStatus("Running: \"$cmd\"")
         JarvisOverlayService.update(this, status = "Thinking", transcript = cmd)
         serviceScope.launch {
-            JarvisAgent.handleUserRequest(this@VoiceWakeService, cmd)
+            JarvisAgent.handleUserRequest(this@VoiceWakeService, cmd, prelaunchedAppLabel)
             val reply = ChatStore.messages.value.lastOrNull()?.text
             val hideAfter = if (Prefs.isVoiceReplyEnabled(this@VoiceWakeService)) 15_000L else 4_000L
             JarvisOverlayService.update(

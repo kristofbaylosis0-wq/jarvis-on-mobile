@@ -111,6 +111,64 @@ fn confirm_and_strip_wake_word(text: &str, wake_word: &str) -> Option<String> {
     }
 }
 
+/// Extracts a safe, reversible app name for speculative early launch while the user is still speaking.
+/// Returns "" if the utterance has negations/corrections or doesn't clearly contain `open|launch|start <app>`.
+fn extract_early_open_app(raw: &str) -> String {
+    let norm = normalize_text(raw);
+    if norm.is_empty() {
+        return String::new();
+    }
+    let words: Vec<&str> = norm.split(' ').collect();
+    // Bail out if the user is negating or correcting themselves mid-sentence
+    if words
+        .iter()
+        .any(|w| matches!(*w, "not" | "dont" | "no" | "wait" | "cancel" | "never" | "instead"))
+    {
+        return String::new();
+    }
+    let verb_idx = match words
+        .iter()
+        .position(|w| matches!(*w, "open" | "launch" | "start"))
+    {
+        Some(i) => i,
+        None => return String::new(),
+    };
+    let rest = &words[verb_idx + 1..];
+    if rest.is_empty() {
+        return String::new();
+    }
+    // Skip filler article like "the"
+    let start_idx = if rest[0] == "the" { 1 } else { 0 };
+    if start_idx >= rest.len() {
+        return String::new();
+    }
+    let mut app_words = Vec::new();
+    let mut saw_boundary = false;
+    for w in &rest[start_idx..] {
+        if matches!(
+            *w,
+            "and" | "then" | "to" | "for" | "so" | "please" | "search" | "play" | "message" | "send"
+        ) {
+            saw_boundary = true;
+            break;
+        }
+        if app_words.len() >= 3 {
+            break;
+        }
+        app_words.push(*w);
+    }
+    if app_words.is_empty() {
+        return String::new();
+    }
+    // Require either a clear connector boundary after the app name, or a single/short complete name
+    // with >= 3 chars so we don't fire on "open s..." mid-word.
+    let joined = app_words.join(" ");
+    if !saw_boundary && joined.len() < 4 {
+        return String::new();
+    }
+    joined
+}
+
 fn find_best_app(query: &str, apps: &[InstalledApp]) -> MatchResult {
     let target = normalize_text(query);
     if target.is_empty() || apps.is_empty() {
@@ -188,7 +246,7 @@ fn build_tools_schema() -> Value {
             "type": "function",
             "function": {
                 "name": "open_app",
-                "description": "Open an installed Android app by name (e.g. YouTube, Spotify, Settings).",
+                "description": "Open an installed Android app by name (e.g. YouTube, Spotify, Settings). Automatically returns the refreshed `screen` tree.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -230,7 +288,7 @@ fn build_tools_schema() -> Value {
             "type": "function",
             "function": {
                 "name": "read_screen",
-                "description": "Read the current Android screen via Accessibility Service when direct tools aren't enough. Returns visible UI nodes with integer ids, text, desc, clickable and editable flags.",
+                "description": "Read the current Android screen via Accessibility Service. Action tools already attach `screen`, so call this only when no action ran yet.",
                 "parameters": { "type": "object", "properties": {} }
             }
         },
@@ -238,7 +296,7 @@ fn build_tools_schema() -> Value {
             "type": "function",
             "function": {
                 "name": "click_element",
-                "description": "Click a UI element by its integer id returned from read_screen.",
+                "description": "Click a UI element by its integer id from `screen`. Automatically returns the refreshed `screen` tree.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -252,7 +310,7 @@ fn build_tools_schema() -> Value {
             "type": "function",
             "function": {
                 "name": "type_text",
-                "description": "Type text into an editable field by its integer id from read_screen.",
+                "description": "Type text into an editable field by its integer id from `screen`. Automatically returns the refreshed `screen` tree.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -267,7 +325,7 @@ fn build_tools_schema() -> Value {
             "type": "function",
             "function": {
                 "name": "submit",
-                "description": "Press Enter/Search in the currently focused text field (Android 11+).",
+                "description": "Press Enter/Search in the currently focused text field (Android 11+). Automatically returns the refreshed `screen` tree.",
                 "parameters": { "type": "object", "properties": {} }
             }
         },
@@ -283,7 +341,7 @@ fn build_tools_schema() -> Value {
             "type": "function",
             "function": {
                 "name": "scroll_screen",
-                "description": "Scroll the current screen up or down.",
+                "description": "Scroll the current screen up or down. Automatically returns the refreshed `screen` tree.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -297,7 +355,7 @@ fn build_tools_schema() -> Value {
             "type": "function",
             "function": {
                 "name": "press_back",
-                "description": "Press the Android system Back button.",
+                "description": "Press the Android system Back button. Automatically returns the refreshed `screen` tree.",
                 "parameters": { "type": "object", "properties": {} }
             }
         },
@@ -305,7 +363,7 @@ fn build_tools_schema() -> Value {
             "type": "function",
             "function": {
                 "name": "go_home",
-                "description": "Go to the Android home screen.",
+                "description": "Go to the Android home screen. Automatically returns the refreshed `screen` tree.",
                 "parameters": { "type": "object", "properties": {} }
             }
         }
@@ -400,6 +458,16 @@ pub extern "system" fn Java_com_voicelauncher_RustBridge_nativeConfirmWakeWord(
         None => json!({ "matched": false, "command": "" }),
     };
     string_to_jstring(&env, res.to_string())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_voicelauncher_RustBridge_nativeExtractEarlyOpenApp(
+    mut env: JNIEnv,
+    _class: JClass,
+    transcript: JString,
+) -> jstring {
+    let text = jstring_to_string(&mut env, transcript);
+    string_to_jstring(&env, extract_early_open_app(&text))
 }
 
 /// Single-pass, zero-allocation audio DSP for a PCM-16 mono chunk.
@@ -512,10 +580,10 @@ pub extern "system" fn Java_com_voicelauncher_RustBridge_nativeBuildSystemPrompt
 ) -> jstring {
     let wake = jstring_to_string(&mut env, wake_word);
     let prompt = format!(
-        "You are Jarvis, a concise, capable Android assistant running on the user's phone. \
+        "You are Jarvis, a concise, fast Android assistant running on the user's phone. \
 Your active wake word is \"{}\". \
 Always prefer direct tools first: open_app, play_music, close_app. \
-If a direct tool cannot finish the task, use read_screen to inspect the screen via Accessibility and then click_element, type_text, submit, scroll_screen, press_back, or go_home step by step. \
+Action tools (open_app, click_element, type_text, submit, scroll_screen, press_back, go_home) automatically return the refreshed `screen` JSON once the UI settles—act directly on that `screen` instead of calling read_screen again after an action. \
 Use see_screen only when read_screen isn't enough, such as for thumbnails or visual layout. \
 If you are unsure which video matches, ask the user instead of guessing. \
 Ask the user to confirm before sending, buying, or deleting anything. \
