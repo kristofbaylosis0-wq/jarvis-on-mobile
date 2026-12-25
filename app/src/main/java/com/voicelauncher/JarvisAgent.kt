@@ -3,6 +3,9 @@ package com.voicelauncher
 import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.provider.AlarmClock
+import android.provider.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -200,11 +203,122 @@ object JarvisAgent {
         }
     }
 
+    private fun launchIntent(context: Context, args: JSONObject): String {
+        val kind = args.optString("kind").trim().lowercase()
+        val query = args.optString("query").trim().take(400)
+        val intent: Intent = when (kind) {
+            "google_search" -> {
+                if (query.isBlank()) {
+                    return JSONObject().put("ok", false).put("error", "Empty search query").toString()
+                }
+                val url = "https://www.google.com/search?q=${Uri.encode(query)}"
+                Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            }
+            "youtube_search" -> {
+                if (query.isBlank()) {
+                    return JSONObject().put("ok", false).put("error", "Empty search query").toString()
+                }
+                val url = "https://www.youtube.com/results?search_query=${Uri.encode(query)}"
+                Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            }
+            "maps_search" -> {
+                if (query.isBlank()) {
+                    return JSONObject().put("ok", false).put("error", "Empty maps query").toString()
+                }
+                Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode(query)}"))
+            }
+            "maps_navigate" -> {
+                if (query.isBlank()) {
+                    return JSONObject().put("ok", false).put("error", "Empty destination").toString()
+                }
+                Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=${Uri.encode(query)}"))
+            }
+            "open_url" -> {
+                val uri = runCatching { Uri.parse(query) }.getOrNull()
+                if (uri == null || !uri.scheme.equals("https", true) || uri.host.isNullOrBlank()) {
+                    return JSONObject()
+                        .put("ok", false)
+                        .put("error", "Only valid https:// URLs are allowed")
+                        .toString()
+                }
+                Intent(Intent.ACTION_VIEW, uri)
+            }
+            "settings" -> {
+                val action = when (query.lowercase()) {
+                    "wifi", "wi-fi" -> Settings.ACTION_WIFI_SETTINGS
+                    "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
+                    "display", "brightness", "screen" -> Settings.ACTION_DISPLAY_SETTINGS
+                    "sound", "volume", "audio" -> Settings.ACTION_SOUND_SETTINGS
+                    "battery", "power" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
+                    "apps", "applications" -> Settings.ACTION_APPLICATION_SETTINGS
+                    "accessibility" -> Settings.ACTION_ACCESSIBILITY_SETTINGS
+                    else -> Settings.ACTION_SETTINGS
+                }
+                Intent(action)
+            }
+            "set_timer" -> {
+                val seconds = args.optInt("duration_seconds", 0)
+                if (seconds <= 0) {
+                    return JSONObject()
+                        .put("ok", false)
+                        .put("error", "duration_seconds must be positive")
+                        .toString()
+                }
+                Intent(AlarmClock.ACTION_SET_TIMER).apply {
+                    putExtra(AlarmClock.EXTRA_LENGTH, seconds)
+                    if (query.isNotBlank()) putExtra(AlarmClock.EXTRA_MESSAGE, query)
+                    putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                }
+            }
+            "set_alarm" -> {
+                val hour = args.optInt("hour", -1)
+                val minutes = args.optInt("minutes", -1)
+                if (hour !in 0..23 || minutes !in 0..59) {
+                    return JSONObject()
+                        .put("ok", false)
+                        .put("error", "hour (0-23) and minutes (0-59) required")
+                        .toString()
+                }
+                Intent(AlarmClock.ACTION_SET_ALARM).apply {
+                    putExtra(AlarmClock.EXTRA_HOUR, hour)
+                    putExtra(AlarmClock.EXTRA_MINUTES, minutes)
+                    if (query.isNotBlank()) putExtra(AlarmClock.EXTRA_MESSAGE, query)
+                    putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                }
+            }
+            else -> {
+                return JSONObject()
+                    .put("ok", false)
+                    .put("error", "Unknown intent kind: $kind")
+                    .toString()
+            }
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            context.startActivity(intent)
+            JSONObject()
+                .put("ok", true)
+                .put("kind", kind)
+                .put("query", query)
+                .toString()
+        } catch (t: Throwable) {
+            JSONObject()
+                .put("ok", false)
+                .put("kind", kind)
+                .put("error", t.message ?: "No app could handle this intent")
+                .toString()
+        }
+    }
+
     private suspend fun executeTool(context: Context, name: String, args: JSONObject): String {
         if (McpManager.isMcpTool(name)) {
             return McpManager.executeTool(context, name, args)
         }
         return when (name) {
+            "open_intent" -> {
+                val res = launchIntent(context, args)
+                attachScreenSnapshot(res, initialDelayMs = 450L)
+            }
             "open_app" -> {
                 val appName = args.optString("app_name")
                 val match = AppMatcher.findBestMatch(appName, AppMatcher.loadLaunchableApps(context))

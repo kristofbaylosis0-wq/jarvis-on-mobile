@@ -245,6 +245,49 @@ fn build_tools_schema() -> Value {
         {
             "type": "function",
             "function": {
+                "name": "open_intent",
+                "description": "One-jump Android Intent shortcut to skip UI clicking. Automatically returns the refreshed `screen` tree so you can read results right away.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "kind": {
+                            "type": "string",
+                            "enum": [
+                                "google_search",
+                                "youtube_search",
+                                "maps_search",
+                                "maps_navigate",
+                                "open_url",
+                                "settings",
+                                "set_timer",
+                                "set_alarm"
+                            ],
+                            "description": "Intent type to launch"
+                        },
+                        "query": {
+                            "type": "string",
+                            "description": "Search text, https:// URL, settings key (wifi, bluetooth, display, sound, battery, apps, accessibility), or optional label for timer/alarm"
+                        },
+                        "duration_seconds": {
+                            "type": "integer",
+                            "description": "Timer duration in seconds (used when kind=set_timer)"
+                        },
+                        "hour": {
+                            "type": "integer",
+                            "description": "Alarm hour 0-23 (used when kind=set_alarm)"
+                        },
+                        "minutes": {
+                            "type": "integer",
+                            "description": "Alarm minutes 0-59 (used when kind=set_alarm)"
+                        }
+                    },
+                    "required": ["kind"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
                 "name": "open_app",
                 "description": "Open an installed Android app by name (e.g. YouTube, Spotify, Settings). Automatically returns the refreshed `screen` tree.",
                 "parameters": {
@@ -582,8 +625,8 @@ pub extern "system" fn Java_com_voicelauncher_RustBridge_nativeBuildSystemPrompt
     let prompt = format!(
         "You are Jarvis, a concise, fast Android assistant running on the user's phone. \
 Your active wake word is \"{}\". \
-Always prefer direct tools first: open_app, play_music, close_app. \
-Action tools (open_app, click_element, type_text, submit, scroll_screen, press_back, go_home) automatically return the refreshed `screen` JSON once the UI settles—act directly on that `screen` instead of calling read_screen again after an action. \
+Always prefer one-jump direct tools first: open_intent (for Google/YouTube/Maps search, navigation, https:// URLs, settings, timers, alarms), open_app, play_music, close_app. \
+Action tools (open_intent, open_app, click_element, type_text, submit, scroll_screen, press_back, go_home) automatically return the refreshed `screen` JSON once the UI settles—act directly on that `screen` instead of calling read_screen again after an action. \
 Use see_screen only when read_screen isn't enough, such as for thumbnails or visual layout. \
 If you are unsure which video matches, ask the user instead of guessing. \
 Ask the user to confirm before sending, buying, or deleting anything. \
