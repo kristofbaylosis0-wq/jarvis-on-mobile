@@ -13,16 +13,27 @@ import javax.crypto.spec.GCMParameterSpec
 object Prefs {
     private const val NAME = "jarvis_prefs"
     private const val KEY_WAKE_WORD = "wake_word"
+
+    // Model 1: Normal Chat (text / OpenAI-compatible chat completions)
     private const val KEY_API_URL = "api_url"
     private const val KEY_API_KEY = "api_key"
     private const val KEY_MODEL = "model_name"
+
+    // Model 2: Talking Mode (native live audio API or separate voice model)
+    private const val KEY_LIVE_API_URL = "live_api_url"
+    private const val KEY_LIVE_API_KEY = "live_api_key"
     private const val KEY_LIVE_MODEL = "live_model_name"
+    private const val KEY_TALKING_MODE_ENABLED = "talking_mode_enabled"
+
     private const val KEY_VOICE_REPLY = "voice_reply_enabled"
     private const val KEY_WHISPER_VARIANT = "whisper_variant"
+
+    // Optional pluggable Cloud Speech-to-Text (used when not on a native live audio model)
     private const val KEY_STT_MODE = "stt_mode"
     private const val KEY_CLOUD_STT_URL = "cloud_stt_url"
     private const val KEY_CLOUD_STT_MODEL = "cloud_stt_model"
     private const val KEY_CLOUD_STT_API_KEY = "cloud_stt_api_key"
+
     private const val KEY_ALIAS = "jarvis_api_key_v1"
     private const val ENC_PREFIX = "enc:"
     private const val GCM_IV_LEN = 12
@@ -32,6 +43,8 @@ object Prefs {
     const val RECOMMENDED_AI_PROVIDER = "Google AI Studio"
     const val RECOMMENDED_LIVE_MODEL = "gemini-4-live"
     const val LIVE_MODEL_GA = "gemini-live-1"
+    const val DEFAULT_LIVE_API_URL =
+        "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
     const val DEFAULT_API_URL = "https://openrouter.ai/api/v1/chat/completions"
     const val DEFAULT_MODEL = "google/gemini-2.5-flash"
 
@@ -121,6 +134,12 @@ object Prefs {
     fun setApiKey(ctx: Context, key: String) = setEncryptedSecret(ctx, KEY_API_KEY, key)
 
     @Synchronized
+    fun getLiveApiKey(ctx: Context): String = getEncryptedSecret(ctx, KEY_LIVE_API_KEY)
+
+    @Synchronized
+    fun setLiveApiKey(ctx: Context, key: String) = setEncryptedSecret(ctx, KEY_LIVE_API_KEY, key)
+
+    @Synchronized
     fun getCloudSttApiKey(ctx: Context): String = getEncryptedSecret(ctx, KEY_CLOUD_STT_API_KEY)
 
     @Synchronized
@@ -148,12 +167,25 @@ object Prefs {
     fun setModel(ctx: Context, model: String) =
         sp(ctx).edit().putString(KEY_MODEL, model.trim()).apply()
 
+    fun getLiveApiUrl(ctx: Context): String =
+        sp(ctx).getString(KEY_LIVE_API_URL, DEFAULT_LIVE_API_URL).orEmpty()
+            .ifBlank { DEFAULT_LIVE_API_URL }
+
+    fun setLiveApiUrl(ctx: Context, url: String) =
+        sp(ctx).edit().putString(KEY_LIVE_API_URL, url.trim()).apply()
+
     fun getLiveModel(ctx: Context): String =
         sp(ctx).getString(KEY_LIVE_MODEL, RECOMMENDED_LIVE_MODEL).orEmpty()
             .ifBlank { RECOMMENDED_LIVE_MODEL }
 
     fun setLiveModel(ctx: Context, model: String) =
         sp(ctx).edit().putString(KEY_LIVE_MODEL, model.trim()).apply()
+
+    fun isTalkingModeEnabled(ctx: Context): Boolean =
+        sp(ctx).getBoolean(KEY_TALKING_MODE_ENABLED, true)
+
+    fun setTalkingModeEnabled(ctx: Context, enabled: Boolean) =
+        sp(ctx).edit().putBoolean(KEY_TALKING_MODE_ENABLED, enabled).apply()
 
     fun isVoiceReplyEnabled(ctx: Context): Boolean =
         sp(ctx).getBoolean(KEY_VOICE_REPLY, true)
