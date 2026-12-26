@@ -8,8 +8,10 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioRecord
+import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.IBinder
@@ -21,6 +23,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 class VoiceWakeService : Service() {
@@ -219,9 +223,20 @@ class VoiceWakeService : Service() {
 
                         onWakeActivated()
                         if (confirmed.isNotBlank()) {
-                            // Fast-path: check for safe early open_app before Stage 2 runs
+                            // Fast-path: check for safe early open_app before Stage 2 / live audio runs
                             val earlyLabel = tryEarlyLaunch(confirmed, cachedApps)
-                            // Wake word + command spoken together: try Cloud STT first, fall back to Stage 2 Whisper
+
+                            // Native live audio mode: bypass Stage 2 STT & local TTS completely
+                            if (GeminiLiveClient.isConfigured(this)) {
+                                val pcmSnapshot = ArrayList(wakeUtterance)
+                                wakeUtterance.clear()
+                                preRoll.clear()
+                                if (runLiveAudioTurn(pcmSnapshot, wakeWord, confirmed)) {
+                                    continue
+                                }
+                            }
+
+                            // Fallback / standard path: Cloud STT -> local Whisper -> JarvisAgent
                             ChatStore.setStatus("Understanding…")
                             JarvisOverlayService.update(this, status = "Understanding…")
                             val fullText = transcribeStage2(wakeSamples, whisper)
@@ -285,6 +300,33 @@ class VoiceWakeService : Service() {
                     val done = (heardSpeech && silent >= 10) || (!heardSpeech && total >= 50) || total >= 100
                     if (!done) continue
 
+                    // Native live audio mode: stream raw PCM-16 directly to Gemini Live & play native audio
+                    if (heardSpeech && GeminiLiveClient.isConfigured(this)) {
+                        val pcmSnapshot = ArrayList(command)
+                        command.clear()
+                        earlyOpenedLabel = null
+                        capturing = false
+                        if (runLiveAudioTurn(pcmSnapshot, wakeWord)) {
+                            continue
+                        }
+                        // If live audio failed to connect, fall back to Stage 2 STT using the same PCM
+                        ChatStore.setStatus("Understanding…")
+                        JarvisOverlayService.update(this, status = "Understanding…")
+                        val fallbackText = transcribeStage2(toFloats(pcmSnapshot), whisper)
+                        val cmd = confirmAndStripWakeWord(fallbackText, wakeWord)
+                            ?: RustBridge.nativeNormalize(fallbackText).let {
+                                if (it in listOf("hey", "hi", "ok", "okay")) "" else it
+                            }
+                        if (cmd.isBlank()) {
+                            ChatStore.setOrbState("idle")
+                            JarvisOverlayService.scheduleHide(this, 800L)
+                            showIdle(wakeWord)
+                        } else {
+                            runCommand(cmd, null)
+                        }
+                        continue
+                    }
+
                     ChatStore.setStatus("Understanding…")
                     JarvisOverlayService.update(this, status = "Understanding…")
                     val text = transcribeStage2(toFloats(command), whisper)
@@ -341,6 +383,137 @@ class VoiceWakeService : Service() {
                 ChatStore.setListening(false)
             }
         }, "JarvisWakeWorker").also { it.start() }
+    }
+
+    /**
+     * Streams captured 16 kHz PCM-16 audio directly to the configured native live audio model
+     * (`gemini-4-live` / `gemini-live-1`) and plays back its 24 kHz PCM-16 voice reply via [AudioTrack],
+     * bypassing Stage 2 STT and local Piper TTS completely.
+     *
+     * Returns `true` if handled live, or `false` if the live connection failed so the caller can
+     * cleanly fall back to Stage 2 STT + `JarvisAgent`.
+     */
+    private fun runLiveAudioTurn(
+        pcmChunks: List<ByteArray>,
+        wakeWord: String,
+        displayTranscript: String? = null
+    ): Boolean {
+        val doneLatch = CountDownLatch(1)
+        val receivedAny = AtomicBoolean(false)
+        val failed = AtomicBoolean(false)
+        val replyBuf = StringBuilder()
+
+        val minOutBuf = AudioTrack.getMinBufferSize(
+            GeminiLiveClient.OUTPUT_SAMPLE_RATE,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(4800)
+
+        var track: AudioTrack? = null
+        val client = GeminiLiveClient.fromPrefs(
+            context = this,
+            systemInstruction = RustBridge.nativeBuildSystemPrompt(wakeWord),
+            onAudioChunk = { pcm ->
+                if (receivedAny.compareAndSet(false, true)) {
+                    ChatStore.setOrbState("speaking")
+                    ChatStore.setStatus("Speaking (Live)…")
+                    JarvisOverlayService.update(this, status = "Speaking")
+                }
+                val t = track ?: return@fromPrefs
+                try {
+                    t.write(pcm, 0, pcm.size)
+                } catch (_: Throwable) {}
+            },
+            onTextDelta = { delta ->
+                receivedAny.set(true)
+                synchronized(replyBuf) { replyBuf.append(delta) }
+                val preview = synchronized(replyBuf) { replyBuf.toString().trim() }
+                if (preview.isNotEmpty()) {
+                    JarvisOverlayService.update(this, status = "Speaking", transcript = preview)
+                }
+            },
+            onTurnComplete = {
+                doneLatch.countDown()
+            },
+            onError = { err ->
+                failed.set(true)
+                ChatStore.setStatus("Live error: ${err.take(60)} — falling back")
+                doneLatch.countDown()
+            }
+        ) ?: return false
+
+        ChatStore.setStatus("Streaming live audio…")
+        JarvisOverlayService.update(
+            this,
+            status = "Thinking (Live)",
+            transcript = displayTranscript ?: "…"
+        )
+
+        return try {
+            track = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(GeminiLiveClient.OUTPUT_SAMPLE_RATE)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(minOutBuf * 2)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+            track.play()
+
+            val connectRes = client.connect()
+            if (connectRes.isFailure) {
+                return false
+            }
+
+            if (!displayTranscript.isNullOrBlank()) {
+                ChatStore.add("user", displayTranscript)
+            } else {
+                ChatStore.add("user", "[Live voice turn]")
+            }
+
+            for (c in pcmChunks) {
+                client.sendPcmAudio(c, SAMPLE_RATE)
+            }
+            client.sendAudioStreamEnd()
+
+            doneLatch.await(25, TimeUnit.SECONDS)
+
+            val finalText = synchronized(replyBuf) { replyBuf.toString().trim() }
+            if (finalText.isNotEmpty()) {
+                ChatStore.add("assistant", finalText)
+            } else if (receivedAny.get()) {
+                ChatStore.add("assistant", "[Live audio reply]")
+            }
+
+            if (failed.get() && !receivedAny.get()) {
+                return false
+            }
+
+            JarvisOverlayService.update(
+                this,
+                status = "Done",
+                transcript = finalText.ifEmpty { "Done." },
+                autoHideMs = 4_000L
+            )
+            true
+        } catch (_: Throwable) {
+            receivedAny.get()
+        } finally {
+            try { client.close() } catch (_: Throwable) {}
+            try { track?.stop() } catch (_: Throwable) {}
+            try { track?.release() } catch (_: Throwable) {}
+            ChatStore.setOrbState("idle")
+            showIdle(Prefs.getWakeWord(this))
+        }
     }
 
     /** Uses Cloud STT when enabled and reachable, falling back cleanly to local Whisper. */

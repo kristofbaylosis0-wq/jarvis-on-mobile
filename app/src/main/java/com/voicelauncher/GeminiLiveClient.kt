@@ -50,7 +50,7 @@ class GeminiLiveClient(
         get() = connected.get()
 
     companion object {
-        private const val CONNECT_TIMEOUT_MS = 15_000
+        const val OUTPUT_SAMPLE_RATE = 24_000
 
         /** True when Talking Mode is enabled and resolved to a native live audio model with a key. */
         fun isConfigured(context: Context): Boolean {
@@ -190,6 +190,16 @@ class GeminiLiveClient(
                         .put("data", b64)
                 )
             )
+        )
+        sendTextFrame(payload.toString())
+    }
+
+    /** Signals the live session that the user finished speaking so the model replies promptly. */
+    fun sendAudioStreamEnd() {
+        if (!connected.get()) return
+        val payload = JSONObject().put(
+            "realtimeInput",
+            JSONObject().put("audioStreamEnd", true)
         )
         sendTextFrame(payload.toString())
     }
