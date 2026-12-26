@@ -2,6 +2,11 @@ package com.voicelauncher
 
 import android.content.Context
 import android.util.Base64
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -17,7 +22,8 @@ import javax.net.ssl.SSLSocketFactory
 
 /**
  * Zero-dependency RFC 6455 WebSocket client for Google AI Studio `BidiGenerateContent`
- * (`gemini-4-live`, `gemini-live-1`, and compatible live audio APIs).
+ * (`gemini-4-live`, `gemini-live-1`, and compatible live audio APIs) with full
+ * bidirectional function calling (`functionDeclarations` / `toolCall` / `toolResponse`).
  *
  * Security:
  * - Enforces `wss://` for all remote endpoints (`ws://` permitted only for localhost dev).
@@ -28,8 +34,10 @@ class GeminiLiveClient(
     private val apiKey: String,
     private val modelName: String,
     private val systemInstruction: String = "",
+    private val toolsJson: JSONArray? = null,
     private val onAudioChunk: (pcmBytes: ByteArray) -> Unit = {},
     private val onTextDelta: (text: String) -> Unit = {},
+    private val onToolCall: (callId: String, name: String, args: JSONObject, respond: (String) -> Unit) -> Unit = { _, _, _, _ -> },
     private val onTurnComplete: () -> Unit = {},
     private val onError: (message: String) -> Unit = {}
 ) {
@@ -61,26 +69,59 @@ class GeminiLiveClient(
                 cfg.endpointUrl.isNotBlank()
         }
 
-        /** Creates a client from the active Talking Mode preferences, or null if not configured. */
+        /**
+         * Creates a client from the active Talking Mode preferences, or null if not configured.
+         * Automatically wires [LiveToolBridge] for Android, Accessibility, optional Shizuku,
+         * and Remote MCP tool calls unless a custom [onToolCall] handler is provided.
+         */
         fun fromPrefs(
             context: Context,
             systemInstruction: String = "",
+            toolsJson: JSONArray? = LiveToolBridge.buildGeminiToolsArray(context),
             onAudioChunk: (pcmBytes: ByteArray) -> Unit = {},
             onTextDelta: (text: String) -> Unit = {},
+            onToolCall: ((callId: String, name: String, args: JSONObject, respond: (String) -> Unit) -> Unit)? = null,
             onTurnComplete: () -> Unit = {},
             onError: (message: String) -> Unit = {}
         ): GeminiLiveClient? {
             if (!isConfigured(context)) return null
             val cfg = VoiceModePolicy.resolveTalkingConfig(context)
+            val appContext = context.applicationContext
+            val toolScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+            val resolvedToolHandler: (String, String, JSONObject, (String) -> Unit) -> Unit =
+                onToolCall ?: { callId, name, args, respond ->
+                    val argsPreview = args.toString().take(80)
+                    ChatStore.add("tool", "→ $name($argsPreview)")
+                    ChatStore.setStatus("Running $name…")
+                    JarvisOverlayService.update(appContext, status = "Running $name…")
+                    toolScope.launch {
+                        val result = runCatching {
+                            LiveToolBridge.executeTool(appContext, name, args)
+                        }.getOrElse { err ->
+                            JSONObject()
+                                .put("ok", false)
+                                .put("error", err.message ?: "Tool execution failed")
+                                .toString()
+                        }
+                        respond(result)
+                    }
+                }
+
             return GeminiLiveClient(
                 endpointUrl = cfg.endpointUrl,
                 apiKey = cfg.apiKey,
                 modelName = cfg.model,
                 systemInstruction = systemInstruction,
+                toolsJson = toolsJson,
                 onAudioChunk = onAudioChunk,
                 onTextDelta = onTextDelta,
+                onToolCall = resolvedToolHandler,
                 onTurnComplete = onTurnComplete,
-                onError = onError
+                onError = { err ->
+                    toolScope.cancel()
+                    onError(err)
+                }
             )
         }
     }
@@ -173,6 +214,9 @@ class GeminiLiveClient(
                 JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction)))
             )
         }
+        if (toolsJson != null && toolsJson.length() > 0) {
+            setup.put("tools", toolsJson)
+        }
         sendTextFrame(JSONObject().put("setup", setup).toString())
     }
 
@@ -219,6 +263,22 @@ class GeminiLiveClient(
                     )
                 )
                 .put("turnComplete", true)
+        )
+        sendTextFrame(payload.toString())
+    }
+
+    /** Sends a `toolResponse` frame back to Gemini Live for a previously requested `toolCall`. */
+    fun sendToolResponse(callId: String, name: String, resultJson: String) {
+        if (!connected.get()) return
+        val parsed = runCatching { JSONObject(resultJson) }.getOrNull()
+        val responseObj = JSONObject().put("result", parsed ?: resultJson)
+        val fnResp = JSONObject()
+            .put("id", callId)
+            .put("name", name)
+            .put("response", responseObj)
+        val payload = JSONObject().put(
+            "toolResponse",
+            JSONObject().put("functionResponses", JSONArray().put(fnResp))
         )
         sendTextFrame(payload.toString())
     }
@@ -289,6 +349,23 @@ class GeminiLiveClient(
 
     private fun handleServerJson(raw: String) {
         val json = runCatching { JSONObject(raw) }.getOrNull() ?: return
+
+        // Handle Gemini Live function calling requests (toolCall arrives without serverContent)
+        val toolCall = json.optJSONObject("toolCall")
+        val fnCalls = toolCall?.optJSONArray("functionCalls")
+        if (fnCalls != null) {
+            for (i in 0 until fnCalls.length()) {
+                val call = fnCalls.optJSONObject(i) ?: continue
+                val callId = call.optString("id", "")
+                val name = call.optString("name", "")
+                if (name.isBlank()) continue
+                val args = call.optJSONObject("args") ?: JSONObject()
+                onToolCall(callId, name, args) { resultJson ->
+                    sendToolResponse(callId, name, resultJson)
+                }
+            }
+        }
+
         val serverContent = json.optJSONObject("serverContent") ?: return
         val modelTurn = serverContent.optJSONObject("modelTurn")
         val parts = modelTurn?.optJSONArray("parts")
