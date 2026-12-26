@@ -17,6 +17,8 @@ import java.net.Socket
 import java.net.URI
 import java.net.URLEncoder
 import java.security.SecureRandom
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLSocketFactory
 
@@ -43,7 +45,13 @@ class GeminiLiveClient(
 ) {
     private val random = SecureRandom()
     private val connected = AtomicBoolean(false)
+    private val closingByClient = AtomicBoolean(false)
+    private val setupCompleteFlag = AtomicBoolean(false)
+    private val setupLatch = CountDownLatch(1)
     private val writeLock = Any()
+
+    @Volatile
+    private var lastError: String? = null
 
     @Volatile
     private var socket: Socket? = null
@@ -59,6 +67,7 @@ class GeminiLiveClient(
 
     companion object {
         const val OUTPUT_SAMPLE_RATE = 24_000
+        private const val SETUP_TIMEOUT_SECONDS = 10L
 
         /** True when Talking Mode is enabled and resolved to a native live audio model with a key. */
         fun isConfigured(context: Context): Boolean {
@@ -126,7 +135,11 @@ class GeminiLiveClient(
         }
     }
 
-    /** Opens the TLS/WebSocket connection, sends the Gemini Live setup message, and starts reading. */
+    /**
+     * Opens the TLS/WebSocket connection, sends the Gemini Live `setup` frame,
+     * starts the reader thread, and waits for `setupComplete` before returning so
+     * audio frames are never sent before the server initializes the session.
+     */
     fun connect(): Result<Unit> = runCatching {
         val rawUri = URI(endpointUrl.trim())
         val scheme = rawUri.scheme?.lowercase() ?: throw IllegalArgumentException("Missing WebSocket scheme")
@@ -188,12 +201,24 @@ class GeminiLiveClient(
             if (line.isEmpty()) break
         }
 
+        closingByClient.set(false)
         connected.set(true)
-        sendSetupMessage()
 
         readerThread = Thread({ readLoop(input) }, "GeminiLiveReader").also {
             it.isDaemon = true
             it.start()
+        }
+
+        sendSetupMessage()
+
+        val gotSetup = setupLatch.await(SETUP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        if (!setupCompleteFlag.get()) {
+            val reason = lastError ?: if (!gotSetup) {
+                "Timed out waiting for Gemini Live setupComplete"
+            } else {
+                "Server closed connection during setup"
+            }
+            throw IllegalStateException(reason)
         }
     }.onFailure { err ->
         close()
@@ -208,6 +233,7 @@ class GeminiLiveClient(
                 "generationConfig",
                 JSONObject().put("responseModalities", JSONArray().put("AUDIO"))
             )
+            .put("outputAudioTranscription", JSONObject())
         if (systemInstruction.isNotBlank()) {
             setup.put(
                 "systemInstruction",
@@ -220,19 +246,17 @@ class GeminiLiveClient(
         sendTextFrame(JSONObject().put("setup", setup).toString())
     }
 
-    /** Streams a chunk of 16-bit mono PCM audio (default 16 kHz) to the live session. */
+    /** Streams a chunk of 16-bit mono PCM audio (default 16 kHz) using `realtimeInput.audio`. */
     fun sendPcmAudio(pcm16: ByteArray, sampleRate: Int = 16_000) {
         if (!connected.get()) return
         val b64 = Base64.encodeToString(pcm16, Base64.NO_WRAP)
         val payload = JSONObject().put(
             "realtimeInput",
             JSONObject().put(
-                "mediaChunks",
-                JSONArray().put(
-                    JSONObject()
-                        .put("mimeType", "audio/pcm;rate=$sampleRate")
-                        .put("data", b64)
-                )
+                "audio",
+                JSONObject()
+                    .put("mimeType", "audio/pcm;rate=$sampleRate")
+                    .put("data", b64)
             )
         )
         sendTextFrame(payload.toString())
@@ -285,16 +309,27 @@ class GeminiLiveClient(
 
     /** Gracefully closes the WebSocket session and releases the socket. */
     fun close() {
+        closingByClient.set(true)
         if (connected.compareAndSet(true, false)) {
             runCatching { sendFrame(opcode = 0x8, payload = ByteArray(0)) }
         }
+        setupLatch.countDown()
         runCatching { socket?.close() }
         socket = null
         output = null
         readerThread = null
     }
 
+    private fun failAndClose(message: String) {
+        lastError = message
+        setupLatch.countDown()
+        if (!closingByClient.get()) {
+            onError(message)
+        }
+    }
+
     private fun readLoop(input: BufferedInputStream) {
+        var sawCloseFrame = false
         try {
             while (connected.get()) {
                 val b0 = input.read()
@@ -320,7 +355,7 @@ class GeminiLiveClient(
                     len = v
                 }
                 if (len < 0 || len > 16L * 1024L * 1024L) {
-                    onError("WebSocket frame too large")
+                    failAndClose("WebSocket frame too large")
                     break
                 }
 
@@ -334,21 +369,50 @@ class GeminiLiveClient(
 
                 when (opcode) {
                     0x1 -> handleServerJson(String(payload, Charsets.UTF_8))
-                    0x8 -> break // close
+                    0x8 -> {
+                        sawCloseFrame = true
+                        val closeCode = if (payload.size >= 2) {
+                            ((payload[0].toInt() and 0xFF) shl 8) or (payload[1].toInt() and 0xFF)
+                        } else {
+                            1000
+                        }
+                        val closeReason = if (payload.size > 2) {
+                            String(payload, 2, payload.size - 2, Charsets.UTF_8).trim()
+                        } else {
+                            ""
+                        }
+                        val msg = "Live WS closed ($closeCode): ${closeReason.ifBlank { "no reason" }}"
+                        failAndClose(msg)
+                        break
+                    }
                     0x9 -> runCatching { sendFrame(opcode = 0xA, payload = payload) } // ping -> pong
                 }
             }
+            if (!sawCloseFrame && !closingByClient.get()) {
+                failAndClose("Live connection closed unexpectedly")
+            }
         } catch (t: Throwable) {
-            if (connected.get()) {
-                onError(t.message ?: "Live WebSocket read error")
+            if (!closingByClient.get()) {
+                failAndClose(t.message ?: "Live WebSocket read error")
             }
         } finally {
-            close()
+            connected.set(false)
+            setupLatch.countDown()
+            runCatching { socket?.close() }
+            socket = null
+            output = null
+            readerThread = null
         }
     }
 
     private fun handleServerJson(raw: String) {
         val json = runCatching { JSONObject(raw) }.getOrNull() ?: return
+
+        if (json.has("setupComplete")) {
+            setupCompleteFlag.set(true)
+            setupLatch.countDown()
+            return
+        }
 
         // Handle Gemini Live function calling requests (toolCall arrives without serverContent)
         val toolCall = json.optJSONObject("toolCall")
@@ -367,6 +431,13 @@ class GeminiLiveClient(
         }
 
         val serverContent = json.optJSONObject("serverContent") ?: return
+
+        // Live audio output transcription text
+        val outTranscript = serverContent.optJSONObject("outputTranscription")?.optString("text", "").orEmpty()
+        if (outTranscript.isNotEmpty()) {
+            onTextDelta(outTranscript)
+        }
+
         val modelTurn = serverContent.optJSONObject("modelTurn")
         val parts = modelTurn?.optJSONArray("parts")
         if (parts != null) {
