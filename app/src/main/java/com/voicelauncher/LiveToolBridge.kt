@@ -7,6 +7,8 @@ import android.net.Uri
 import android.provider.AlarmClock
 import android.provider.Settings
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -26,11 +28,15 @@ object LiveToolBridge {
      */
     fun buildGeminiToolsArray(context: Context): JSONArray? {
         val builtInRaw = runCatching { RustBridge.nativeGetToolsJson() }.getOrDefault("[]")
-        val mergedRaw = runCatching {
-            McpManager.mergeWithBuiltInTools(context, builtInRaw)
-        }.getOrDefault(builtInRaw)
+        val builtInArr = runCatching { JSONArray(builtInRaw) }.getOrDefault(JSONArray())
+        val openAiTools = runCatching {
+            runBlocking {
+                withTimeoutOrNull(4_000L) {
+                    McpManager.mergeWithBuiltInTools(context, builtInArr)
+                }
+            }
+        }.getOrNull() ?: builtInArr
 
-        val openAiTools = runCatching { JSONArray(mergedRaw) }.getOrNull() ?: return null
         val declarations = JSONArray()
 
         for (i in 0 until openAiTools.length()) {
