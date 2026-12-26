@@ -24,9 +24,26 @@ object JarvisAgent {
     suspend fun handleUserRequest(
         context: Context,
         userText: String,
-        prelaunchedAppLabel: String? = null
+        prelaunchedAppLabel: String? = null,
+        isTalkingMode: Boolean = false
     ) = withContext(Dispatchers.IO) {
         ChatStore.add("user", userText)
+
+        // Gate local Piper / Android TTS automatically when Talking Mode uses a native live audio model
+        val useLocalTts = VoiceModePolicy.shouldUseLocalTts(context, isTalkingMode)
+
+        // Zero-LLM fast path for instant (~10-50 ms) navigation, intents, app launches, and "stop" barge-in
+        if (prelaunchedAppLabel == null) {
+            val fast = LocalFastPath.tryExecute(context, userText)
+            if (fast.handled) {
+                val reply = fast.reply.ifBlank { "Done." }
+                ChatStore.add("assistant", reply)
+                if (useLocalTts && reply != "Stopped.") {
+                    JarvisSpeaker.speak(context, reply)
+                }
+                return@withContext
+            }
+        }
 
         // Instant local fallback when no API key is configured
         val apiKey = Prefs.getApiKey(context).trim()
@@ -41,7 +58,9 @@ object JarvisAgent {
                 tryLocalQuickCommand(context, userText)
             }
             ChatStore.add("assistant", quick)
-            JarvisSpeaker.speak(context, quick)
+            if (useLocalTts) {
+                JarvisSpeaker.speak(context, quick)
+            }
             return@withContext
         }
 
@@ -89,13 +108,15 @@ object JarvisAgent {
             val sentenceBuf = StringBuilder()
 
             val onTextDelta: (String) -> Unit = { delta ->
-                sentenceBuf.append(delta)
-                val ready = drainCompletedSentences(sentenceBuf)
-                if (ready.isNotEmpty()) {
-                    val gen = streamGen ?: JarvisSpeaker.beginStream(context).also { streamGen = it }
-                    for (s in ready) {
-                        JarvisSpeaker.enqueueSentence(context, s, gen, isFirst = (spokeCount == 0))
-                        spokeCount++
+                if (useLocalTts) {
+                    sentenceBuf.append(delta)
+                    val ready = drainCompletedSentences(sentenceBuf)
+                    if (ready.isNotEmpty()) {
+                        val gen = streamGen ?: JarvisSpeaker.beginStream(context).also { streamGen = it }
+                        for (s in ready) {
+                            JarvisSpeaker.enqueueSentence(context, s, gen, isFirst = (spokeCount == 0))
+                            spokeCount++
+                        }
                     }
                 }
             }
@@ -109,10 +130,12 @@ object JarvisAgent {
                 onTextDelta = onTextDelta
             )
             if (message == null) {
-                streamGen?.let { JarvisSpeaker.finishStream(context, it, spokeCount > 0) }
+                if (useLocalTts) {
+                    streamGen?.let { JarvisSpeaker.finishStream(context, it, spokeCount > 0) }
+                }
                 val msg = errText ?: "Couldn't reach the AI endpoint. Check URL / API key in Setup."
                 ChatStore.add("assistant", msg)
-                if (spokeCount == 0) {
+                if (useLocalTts && spokeCount == 0) {
                     JarvisSpeaker.speak(context, msg.take(180))
                 }
                 return@withContext
@@ -124,21 +147,25 @@ object JarvisAgent {
             if (toolCalls == null || toolCalls.length() == 0) {
                 val reply = message.optString("content", "Done.").trim().ifEmpty { "Done." }
                 ChatStore.add("assistant", reply)
-                val trailing = sentenceBuf.toString().trim()
-                if (streamGen != null) {
-                    if (trailing.isNotEmpty()) {
-                        JarvisSpeaker.enqueueSentence(context, trailing, streamGen!!, isFirst = (spokeCount == 0))
-                        spokeCount++
+                if (useLocalTts) {
+                    val trailing = sentenceBuf.toString().trim()
+                    if (streamGen != null) {
+                        if (trailing.isNotEmpty()) {
+                            JarvisSpeaker.enqueueSentence(context, trailing, streamGen!!, isFirst = (spokeCount == 0))
+                            spokeCount++
+                        }
+                        JarvisSpeaker.finishStream(context, streamGen!!, spokeCount > 0)
+                    } else {
+                        JarvisSpeaker.speak(context, reply)
                     }
-                    JarvisSpeaker.finishStream(context, streamGen!!, spokeCount > 0)
-                } else {
-                    JarvisSpeaker.speak(context, reply)
                 }
                 return@withContext
             }
 
             // Flush any buffered speech state when moving into tool execution
-            streamGen?.let { JarvisSpeaker.finishStream(context, it, spokeCount > 0) }
+            if (useLocalTts) {
+                streamGen?.let { JarvisSpeaker.finishStream(context, it, spokeCount > 0) }
+            }
 
             var pendingScreenshot: String? = null
             for (i in 0 until toolCalls.length()) {
@@ -166,7 +193,9 @@ object JarvisAgent {
 
         val maxMsg = "Reached max tool steps for this request."
         ChatStore.add("assistant", maxMsg)
-        JarvisSpeaker.speak(context, maxMsg)
+        if (useLocalTts) {
+            JarvisSpeaker.speak(context, maxMsg)
+        }
     }
 
     /** Extracts finished sentences from [buf] so TTS can start speaking before generation completes. */
