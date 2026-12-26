@@ -14,7 +14,7 @@
         android:layout_height="match_parent"
         android:orientation="vertical">
 
-        <!-- Top HUD Header (Matches 66008.png & 66006.jpg) -->
+        <!-- Top HUD Header -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -98,7 +98,7 @@
             android:layout_height="1.5dp"
             android:background="#6638D8FF" />
 
-        <!-- ==================== CHAT TAB (66008.png) ==================== -->
+        <!-- ==================== CHAT TAB ==================== -->
         <LinearLayout
             android:id="@+id/chatContainer"
             android:layout_width="match_parent"
@@ -128,7 +128,7 @@
                     android:layout_gravity="start|center_vertical"
                     android:layout_marginStart="14dp"
                     android:letterSpacing="0.06"
-                    android:text="JARVIS CORE\nv1.0.0"
+                    android:text="JARVIS CORE\nv2.0"
                     android:textColor="#88BCE0"
                     android:textSize="10.5sp" />
 
@@ -161,7 +161,7 @@
                     android:orientation="vertical" />
             </ScrollView>
 
-            <!-- Docked HUD Capsule Composer (66008.png) -->
+            <!-- Docked HUD Capsule Composer -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -226,7 +226,7 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- ==================== SETUP TAB (66006.jpg) ==================== -->
+        <!-- ==================== SETUP TAB ==================== -->
         <ScrollView
             android:id="@+id/setupContainer"
             android:layout_width="match_parent"
@@ -441,7 +441,7 @@
                     </LinearLayout>
                 </LinearLayout>
 
-                <!-- CARD 3: AI BRAIN (OPENAI-COMPATIBLE) -->
+                <!-- CARD 3: AI BRAIN (DUAL-MODEL: NORMAL CHAT + TALKING MODE) -->
                 <LinearLayout
                     android:id="@+id/cardAi"
                     android:layout_width="match_parent"
@@ -455,7 +455,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginBottom="8dp"
                         android:letterSpacing="0.08"
-                        android:text="AI BRAIN (OPENAI-COMPATIBLE)"
+                        android:text="AI BRAIN • DUAL MODEL (CHAT + TALKING)"
                         android:textColor="#5CEEFF"
                         android:textSize="11.5sp"
                         android:textStyle="bold" />
@@ -463,14 +463,15 @@
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:gravity="center_vertical"
+                        android:gravity="top"
                         android:orientation="horizontal">
 
                         <com.voicelauncher.HudEmblemView
                             android:id="@+id/emblemBrain"
-                            android:layout_width="76dp"
-                            android:layout_height="76dp"
-                            android:layout_marginEnd="12dp" />
+                            android:layout_width="68dp"
+                            android:layout_height="68dp"
+                            android:layout_marginTop="4dp"
+                            android:layout_marginEnd="10dp" />
 
                         <LinearLayout
                             android:layout_width="0dp"
@@ -478,13 +479,22 @@
                             android:layout_weight="1"
                             android:orientation="vertical">
 
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginBottom="4dp"
+                                android:text="MODEL 1: NORMAL CHAT"
+                                android:textColor="#88A9BF"
+                                android:textSize="10.5sp"
+                                android:textStyle="bold" />
+
                             <EditText
                                 android:id="@+id/etApiUrl"
                                 android:layout_width="match_parent"
                                 android:layout_height="38dp"
                                 android:layout_marginBottom="6dp"
                                 android:background="@drawable/bg_hud_input"
-                                android:hint="https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+                                android:hint="https://openrouter.ai/api/v1/chat/completions"
                                 android:inputType="textUri"
                                 android:paddingStart="10dp"
                                 android:paddingEnd="10dp"
@@ -499,7 +509,7 @@
                                 android:layout_height="38dp"
                                 android:layout_marginBottom="6dp"
                                 android:background="@drawable/bg_hud_input"
-                                android:hint="gemini-3.5-flash-lite"
+                                android:hint="google/gemini-2.5-flash"
                                 android:inputType="text"
                                 android:paddingStart="10dp"
                                 android:paddingEnd="10dp"
@@ -512,7 +522,7 @@
                                 android:id="@+id/etApiKey"
                                 android:layout_width="match_parent"
                                 android:layout_height="38dp"
-                                android:layout_marginBottom="8dp"
+                                android:layout_marginBottom="10dp"
                                 android:background="@drawable/bg_hud_input"
                                 android:hint="API Key (optional for localhost)"
                                 android:inputType="textPassword"
@@ -522,6 +532,80 @@
                                 android:textColor="#F0F8FF"
                                 android:textColorHint="#557591"
                                 android:textSize="12sp" />
+
+                            <TextView
+                                android:id="@+id/btnToggleTalkingMode"
+                                android:layout_width="match_parent"
+                                android:layout_height="36dp"
+                                android:layout_marginBottom="6dp"
+                                android:gravity="center"
+                                android:text="Talking Mode (2nd Model): ON"
+                                android:textColor="#DDF4FF"
+                                android:textSize="11.5sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginBottom="4dp"
+                                android:text="MODEL 2: TALKING MODE (RECOMMENDED: GEMINI-4-LIVE)"
+                                android:textColor="#88A9BF"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+
+                            <EditText
+                                android:id="@+id/etLiveApiUrl"
+                                android:layout_width="match_parent"
+                                android:layout_height="38dp"
+                                android:layout_marginBottom="6dp"
+                                android:background="@drawable/bg_hud_input"
+                                android:hint="wss://generativelanguage.googleapis.com/..."
+                                android:inputType="textUri"
+                                android:paddingStart="10dp"
+                                android:paddingEnd="10dp"
+                                android:singleLine="true"
+                                android:textColor="#F0F8FF"
+                                android:textColorHint="#557591"
+                                android:textSize="11sp" />
+
+                            <EditText
+                                android:id="@+id/etLiveModel"
+                                android:layout_width="match_parent"
+                                android:layout_height="38dp"
+                                android:layout_marginBottom="6dp"
+                                android:background="@drawable/bg_hud_input"
+                                android:hint="gemini-4-live (or gemini-live-1, gpt-live-1.2)"
+                                android:inputType="text"
+                                android:paddingStart="10dp"
+                                android:paddingEnd="10dp"
+                                android:singleLine="true"
+                                android:textColor="#F0F8FF"
+                                android:textColorHint="#557591"
+                                android:textSize="12sp" />
+
+                            <EditText
+                                android:id="@+id/etLiveApiKey"
+                                android:layout_width="match_parent"
+                                android:layout_height="38dp"
+                                android:layout_marginBottom="6dp"
+                                android:background="@drawable/bg_hud_input"
+                                android:hint="Live API Key (blank = reuse Model 1 key)"
+                                android:inputType="textPassword"
+                                android:paddingStart="10dp"
+                                android:paddingEnd="10dp"
+                                android:singleLine="true"
+                                android:textColor="#F0F8FF"
+                                android:textColorHint="#557591"
+                                android:textSize="11.5sp" />
+
+                            <TextView
+                                android:id="@+id/tvTalkingTtsNote"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginBottom="8dp"
+                                android:text="● Native live audio model detected — local TTS skipped automatically"
+                                android:textColor="#4ADE80"
+                                android:textSize="10.5sp" />
 
                             <TextView
                                 android:id="@+id/btnSaveAi"
@@ -536,7 +620,93 @@
                     </LinearLayout>
                 </LinearLayout>
 
-                <!-- CARD 4: SYSTEM & PERMISSIONS (UNIVERSAL ANDROID-ONLY) -->
+                <!-- CARD 4: OPTIONAL CLOUD SPEECH-TO-TEXT -->
+                <LinearLayout
+                    android:id="@+id/cardStt"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:orientation="vertical"
+                    android:padding="14dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="8dp"
+                        android:letterSpacing="0.08"
+                        android:text="SPEECH-TO-TEXT (OPTIONAL CLOUD)"
+                        android:textColor="#5CEEFF"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btnToggleSttMode"
+                        android:layout_width="match_parent"
+                        android:layout_height="36dp"
+                        android:layout_marginBottom="8dp"
+                        android:gravity="center"
+                        android:text="Stage 2 STT: OFFLINE (Local Whisper)"
+                        android:textColor="#DDF4FF"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <EditText
+                        android:id="@+id/etCloudSttUrl"
+                        android:layout_width="match_parent"
+                        android:layout_height="36dp"
+                        android:layout_marginBottom="6dp"
+                        android:background="@drawable/bg_hud_input"
+                        android:hint="https://api.openai.com/v1/audio/transcriptions"
+                        android:inputType="textUri"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:singleLine="true"
+                        android:textColor="#F0F8FF"
+                        android:textColorHint="#557591"
+                        android:textSize="11.5sp" />
+
+                    <EditText
+                        android:id="@+id/etCloudSttModel"
+                        android:layout_width="match_parent"
+                        android:layout_height="36dp"
+                        android:layout_marginBottom="6dp"
+                        android:background="@drawable/bg_hud_input"
+                        android:hint="whisper-1 (or whisper-large-v3-turbo)"
+                        android:inputType="text"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:singleLine="true"
+                        android:textColor="#F0F8FF"
+                        android:textColorHint="#557591"
+                        android:textSize="12sp" />
+
+                    <EditText
+                        android:id="@+id/etCloudSttApiKey"
+                        android:layout_width="match_parent"
+                        android:layout_height="36dp"
+                        android:layout_marginBottom="8dp"
+                        android:background="@drawable/bg_hud_input"
+                        android:hint="Cloud STT API Key (Keystore encrypted)"
+                        android:inputType="textPassword"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:singleLine="true"
+                        android:textColor="#F0F8FF"
+                        android:textColorHint="#557591"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/btnSaveStt"
+                        android:layout_width="match_parent"
+                        android:layout_height="36dp"
+                        android:gravity="center"
+                        android:text="Save Cloud STT Settings"
+                        android:textColor="#DDF4FF"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- CARD 5: SYSTEM & PERMISSIONS (UNIVERSAL ANDROID-ONLY) -->
                 <LinearLayout
                     android:id="@+id/cardSystem"
                     android:layout_width="match_parent"
@@ -604,7 +774,7 @@
                                         android:gravity="center"
                                         android:paddingStart="6dp"
                                         android:paddingEnd="6dp"
-                                        android:text="English-only (~1 GB)"
+                                        android:text="English-only (~375 MB)"
                                         android:textColor="#FFFFFF"
                                         android:textSize="10.5sp"
                                         android:textStyle="bold" />
@@ -617,7 +787,7 @@
                                         android:gravity="center"
                                         android:paddingStart="6dp"
                                         android:paddingEnd="6dp"
-                                        android:text="Multilingual (~1 GB)"
+                                        android:text="Multilingual (~375 MB)"
                                         android:textColor="#FFFFFF"
                                         android:textSize="10.5sp"
                                         android:textStyle="bold" />
@@ -630,11 +800,62 @@
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:orientation="vertical" />
+
+                            <!-- OEM Permission Helper -->
+                            <TextView
+                                android:id="@+id/tvOemGuidance"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:layout_marginBottom="6dp"
+                                android:textColor="#88A9BF"
+                                android:textSize="10.5sp" />
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:id="@+id/btnOemAppInfo"
+                                    android:layout_width="0dp"
+                                    android:layout_height="30dp"
+                                    android:layout_marginEnd="4dp"
+                                    android:layout_weight="1"
+                                    android:gravity="center"
+                                    android:text="App Info"
+                                    android:textColor="#DDF4FF"
+                                    android:textSize="10sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/btnOemPerms"
+                                    android:layout_width="0dp"
+                                    android:layout_height="30dp"
+                                    android:layout_marginEnd="4dp"
+                                    android:layout_weight="1"
+                                    android:gravity="center"
+                                    android:text="OEM Perms"
+                                    android:textColor="#DDF4FF"
+                                    android:textSize="10sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/btnOemBattery"
+                                    android:layout_width="0dp"
+                                    android:layout_height="30dp"
+                                    android:layout_weight="1"
+                                    android:gravity="center"
+                                    android:text="Battery"
+                                    android:textColor="#DDF4FF"
+                                    android:textSize="10sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
                         </LinearLayout>
                     </LinearLayout>
                 </LinearLayout>
 
-                <!-- CARD 5: REMOTE MCP SERVERS & PERMISSIONS -->
+                <!-- CARD 6: REMOTE MCP SERVERS & PERMISSIONS -->
                 <LinearLayout
                     android:id="@+id/cardMcp"
                     android:layout_width="match_parent"

@@ -15,11 +15,10 @@
 - [x] `VoiceModePolicy.kt` dual-model router (auto-skips local Piper / Android TTS when Talking Mode uses a native live audio model like `gemini-4-live`, `gemini-live-1`, or `gpt-live-1.2`)
 - [x] Zero-LLM `LocalFastPath.kt` (~10–50 ms instant commands + *"stop"* barge-in) & OEM-aware `OemPermissionHelper.kt`
 - [x] Wired `LocalFastPath` and `VoiceModePolicy` into `JarvisAgent.kt`
+- [x] Added zero-dependency `GeminiLiveClient.kt` WebSocket client (`BidiGenerateContent`, WSS-enforced)
+- [x] Wired `CloudSttClient` fallback + `isTalkingMode` into `VoiceWakeService.kt` Stage 2
+- [x] Added Setup v2 UI controls for Talking Mode (2nd model URL/model/key + auto-skip TTS indicator), Cloud STT toggle/endpoint, `OemPermissionHelper` shortcuts, and `(~375 MB)` Whisper labels
 
-## Remaining for v2.0
-- [ ] Add `GeminiLiveClient.kt` WebSocket client (`BidiGenerateContent`) for native audio streaming in Talking Mode
-- [ ] Wire `CloudSttClient` + `isTalkingMode` into `VoiceWakeService.kt` Stage 2
-- [ ] Add Setup UI controls for Talking Mode (2nd model URL/model/key), Cloud STT toggle/endpoint, and `OemPermissionHelper` shortcuts
-- [ ] Update remaining `(~1 GB)` / `(~200 MB)` UI download labels to `(~375 MB)`
+## Remaining Before v2.0 Release
 - [ ] Generate & securely back up a release signing keystore (never commit to git)
 - [ ] Run R8/ProGuard release APK smoke test and end-to-end device test (including `jarvismobile://oauth/callback`, Talking Mode native audio, and Cloud STT fallback)

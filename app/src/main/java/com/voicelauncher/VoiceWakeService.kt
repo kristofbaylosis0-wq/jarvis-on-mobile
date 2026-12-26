@@ -41,7 +41,6 @@ class VoiceWakeService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        JarvisSpeaker.init(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val ch = NotificationChannel(
                 CHANNEL_ID,
@@ -59,7 +58,6 @@ class VoiceWakeService : Service() {
         if (intent?.action == ACTION_STOP) {
             running.set(false)
             worker?.interrupt()
-            JarvisOverlayService.hide(this)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -223,10 +221,10 @@ class VoiceWakeService : Service() {
                         if (confirmed.isNotBlank()) {
                             // Fast-path: check for safe early open_app before Stage 2 runs
                             val earlyLabel = tryEarlyLaunch(confirmed, cachedApps)
-                            // Wake word + command spoken together: refine with Stage 2 medium
+                            // Wake word + command spoken together: try Cloud STT first, fall back to Stage 2 Whisper
                             ChatStore.setStatus("Understanding…")
                             JarvisOverlayService.update(this, status = "Understanding…")
-                            val fullText = whisper.transcribe(wakeSamples, SAMPLE_RATE)
+                            val fullText = transcribeStage2(wakeSamples, whisper)
                             wakeUtterance.clear()
                             preRoll.clear()
                             val refined = confirmAndStripWakeWord(fullText, wakeWord) ?: confirmed
@@ -289,7 +287,7 @@ class VoiceWakeService : Service() {
 
                     ChatStore.setStatus("Understanding…")
                     JarvisOverlayService.update(this, status = "Understanding…")
-                    val text = whisper.transcribe(toFloats(command), SAMPLE_RATE)
+                    val text = transcribeStage2(toFloats(command), whisper)
                     command.clear()
 
                     if (!retried) {
@@ -345,6 +343,12 @@ class VoiceWakeService : Service() {
         }, "JarvisWakeWorker").also { it.start() }
     }
 
+    /** Uses Cloud STT when enabled and reachable, falling back cleanly to local Whisper. */
+    private fun transcribeStage2(samples: FloatArray, localWhisper: WhisperTranscriber): String {
+        return CloudSttClient.transcribe(this, samples, SAMPLE_RATE)
+            ?: localWhisper.transcribe(samples, SAMPLE_RATE)
+    }
+
     /**
      * Speculatively launches a safe, clearly requested app while the user is still talking.
      * Uses Rust for fast intent extraction and skips on negations/corrections.
@@ -367,7 +371,12 @@ class VoiceWakeService : Service() {
         ChatStore.setStatus("Running: \"$cmd\"")
         JarvisOverlayService.update(this, status = "Thinking", transcript = cmd)
         serviceScope.launch {
-            JarvisAgent.handleUserRequest(this@VoiceWakeService, cmd, prelaunchedAppLabel)
+            JarvisAgent.handleUserRequest(
+                context = this@VoiceWakeService,
+                userText = cmd,
+                prelaunchedAppLabel = prelaunchedAppLabel,
+                isTalkingMode = Prefs.isTalkingModeEnabled(this@VoiceWakeService)
+            )
             val reply = ChatStore.messages.value.lastOrNull()?.text
             val hideAfter = if (Prefs.isVoiceReplyEnabled(this@VoiceWakeService)) 15_000L else 4_000L
             JarvisOverlayService.update(

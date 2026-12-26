@@ -11,6 +11,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -57,6 +59,27 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etApiUrl: EditText
     private lateinit var etModel: EditText
     private lateinit var etApiKey: EditText
+
+    // Model 2 (Talking Mode)
+    private lateinit var btnToggleTalkingMode: TextView
+    private lateinit var etLiveApiUrl: EditText
+    private lateinit var etLiveModel: EditText
+    private lateinit var etLiveApiKey: EditText
+    private lateinit var tvTalkingTtsNote: TextView
+
+    // Optional Cloud STT
+    private lateinit var btnToggleSttMode: TextView
+    private lateinit var etCloudSttUrl: EditText
+    private lateinit var etCloudSttModel: EditText
+    private lateinit var etCloudSttApiKey: EditText
+    private lateinit var btnSaveStt: TextView
+
+    // OEM Permission Helper
+    private lateinit var tvOemGuidance: TextView
+    private lateinit var btnOemAppInfo: TextView
+    private lateinit var btnOemPerms: TextView
+    private lateinit var btnOemBattery: TextView
+
     private lateinit var btnToggleWake: TextView
     private lateinit var btnToggleVoiceReply: TextView
     private lateinit var btnDownloadModel: TextView
@@ -79,6 +102,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Proper edge-to-edge dark status/nav bar handling for Android 15/16
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
@@ -130,6 +154,24 @@ class MainActivity : AppCompatActivity() {
         etApiUrl = findViewById(R.id.etApiUrl)
         etModel = findViewById(R.id.etModel)
         etApiKey = findViewById(R.id.etApiKey)
+
+        btnToggleTalkingMode = findViewById(R.id.btnToggleTalkingMode)
+        etLiveApiUrl = findViewById(R.id.etLiveApiUrl)
+        etLiveModel = findViewById(R.id.etLiveModel)
+        etLiveApiKey = findViewById(R.id.etLiveApiKey)
+        tvTalkingTtsNote = findViewById(R.id.tvTalkingTtsNote)
+
+        btnToggleSttMode = findViewById(R.id.btnToggleSttMode)
+        etCloudSttUrl = findViewById(R.id.etCloudSttUrl)
+        etCloudSttModel = findViewById(R.id.etCloudSttModel)
+        etCloudSttApiKey = findViewById(R.id.etCloudSttApiKey)
+        btnSaveStt = findViewById(R.id.btnSaveStt)
+
+        tvOemGuidance = findViewById(R.id.tvOemGuidance)
+        btnOemAppInfo = findViewById(R.id.btnOemAppInfo)
+        btnOemPerms = findViewById(R.id.btnOemPerms)
+        btnOemBattery = findViewById(R.id.btnOemBattery)
+
         btnToggleWake = findViewById(R.id.btnToggleWake)
         btnToggleVoiceReply = findViewById(R.id.btnToggleVoiceReply)
         btnDownloadModel = findViewById(R.id.btnDownloadModel)
@@ -142,7 +184,7 @@ class MainActivity : AppCompatActivity() {
         mcpServersContainer = findViewById(R.id.mcpServersContainer)
         mcpAllowlistContainer = findViewById(R.id.mcpAllowlistContainer)
 
-        // Bind the 4 Setup holographic emblem views (66006.jpg)
+        // Bind the 4 Setup holographic emblem views
         findViewById<HudEmblemView>(R.id.emblemWakeMic).emblemType = HudEmblemView.Type.MIC
         findViewById<HudEmblemView>(R.id.emblemReactorJ).emblemType = HudEmblemView.Type.REACTOR_J
         findViewById<HudEmblemView>(R.id.emblemBrain).emblemType = HudEmblemView.Type.BRAIN
@@ -157,10 +199,28 @@ class MainActivity : AppCompatActivity() {
             refreshStatuses()
         }
 
+        // Load saved preferences into fields
         etWakeWord.setText(Prefs.getWakeWord(this))
         etApiUrl.setText(Prefs.getApiUrl(this))
         etModel.setText(Prefs.getModel(this))
         etApiKey.setText(Prefs.getApiKey(this))
+
+        etLiveApiUrl.setText(Prefs.getLiveApiUrl(this))
+        etLiveModel.setText(Prefs.getLiveModel(this))
+        etLiveApiKey.setText(Prefs.getLiveApiKey(this))
+
+        etCloudSttUrl.setText(Prefs.getCloudSttUrl(this))
+        etCloudSttModel.setText(Prefs.getCloudSttModel(this))
+        etCloudSttApiKey.setText(Prefs.getCloudSttApiKey(this))
+
+        // Live preview of TTS auto-skip policy while typing the Talking Mode model name
+        etLiveModel.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                updateTalkingTtsNote(s?.toString().orEmpty())
+            }
+        })
 
         findViewById<TextView>(R.id.btnSaveWakeWord).setOnClickListener {
             val saved = Prefs.setWakeWord(this, etWakeWord.text.toString())
@@ -168,38 +228,71 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Voice word set to \"$saved\" (live!)", Toast.LENGTH_SHORT).show()
         }
 
+        findViewById<TextView>(R.id.btnOverlayPerm).setOnClickListener {
+            startActivity(
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+            )
+        }
+
+        findViewById<TextView>(R.id.btnPreviewOverlay).setOnClickListener {
+            if (!Settings.canDrawOverlays(this)) {
+                Toast.makeText(this, "Allow Display Over Other Apps first.", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            JarvisOverlayService.show(this)
+            JarvisOverlayService.update(
+                this,
+                status = "Preview",
+                transcript = "Jarvis systems online.",
+                autoHideMs = 4_000L
+            )
+            if (Prefs.isVoiceReplyEnabled(this)) {
+                JarvisSpeaker.speak(this, "Jarvis systems online.")
+            }
+        }
+
         btnToggleVoiceReply.setOnClickListener {
             Prefs.setVoiceReplyEnabled(this, !Prefs.isVoiceReplyEnabled(this))
             refreshStatuses()
         }
 
-        findViewById<TextView>(R.id.btnOverlayPerm).setOnClickListener {
-            if (!Settings.canDrawOverlays(this)) {
-                startActivity(
-                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
-                )
-            } else {
-                Toast.makeText(this, "Overlay permission already enabled!", Toast.LENGTH_SHORT).show()
-            }
-        }
-
-        findViewById<TextView>(R.id.btnPreviewOverlay).setOnClickListener {
-            if (!Settings.canDrawOverlays(this)) {
-                Toast.makeText(this, "Grant overlay permission first.", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            ChatStore.setOrbState("listening")
-            ChatStore.setOverlayCaption("Jarvis HUD online. Tap orb to dismiss.")
-            JarvisOverlayService.show(this)
-            JarvisSpeaker.speak(this, "Jarvis online and ready.")
+        btnToggleTalkingMode.setOnClickListener {
+            Prefs.setTalkingModeEnabled(this, !Prefs.isTalkingModeEnabled(this))
+            refreshStatuses()
         }
 
         findViewById<TextView>(R.id.btnSaveAi).setOnClickListener {
             Prefs.setApiUrl(this, etApiUrl.text.toString())
             Prefs.setModel(this, etModel.text.toString())
             Prefs.setApiKey(this, etApiKey.text.toString())
-            Toast.makeText(this, "AI settings saved", Toast.LENGTH_SHORT).show()
+            Prefs.setLiveApiUrl(this, etLiveApiUrl.text.toString())
+            Prefs.setLiveModel(this, etLiveModel.text.toString())
+            Prefs.setLiveApiKey(this, etLiveApiKey.text.toString())
+            updateTalkingTtsNote(etLiveModel.text.toString())
+            Toast.makeText(this, "AI & Talking Mode settings saved", Toast.LENGTH_SHORT).show()
         }
+
+        btnToggleSttMode.setOnClickListener {
+            val next = if (Prefs.getSttMode(this) == Prefs.STT_MODE_CLOUD) {
+                Prefs.STT_MODE_OFFLINE
+            } else {
+                Prefs.STT_MODE_CLOUD
+            }
+            Prefs.setSttMode(this, next)
+            refreshStatuses()
+        }
+
+        btnSaveStt.setOnClickListener {
+            Prefs.setCloudSttUrl(this, etCloudSttUrl.text.toString())
+            Prefs.setCloudSttModel(this, etCloudSttModel.text.toString())
+            Prefs.setCloudSttApiKey(this, etCloudSttApiKey.text.toString())
+            Toast.makeText(this, "Cloud STT settings saved", Toast.LENGTH_SHORT).show()
+            refreshStatuses()
+        }
+
+        btnOemAppInfo.setOnClickListener { OemPermissionHelper.openAppInfo(this) }
+        btnOemPerms.setOnClickListener { OemPermissionHelper.openOemPermissions(this) }
+        btnOemBattery.setOnClickListener { OemPermissionHelper.openIgnoreBatteryOptimizations(this) }
 
         findViewById<TextView>(R.id.btnAddMcpServer).setOnClickListener {
             addMcpServerFromForm()
@@ -209,7 +302,13 @@ class MainActivity : AppCompatActivity() {
             val msg = etChatInput.text.toString().trim()
             if (msg.isNotEmpty()) {
                 etChatInput.setText("")
-                lifecycleScope.launch { JarvisAgent.handleUserRequest(this@MainActivity, msg) }
+                lifecycleScope.launch {
+                    JarvisAgent.handleUserRequest(
+                        context = this@MainActivity,
+                        userText = msg,
+                        isTalkingMode = false
+                    )
+                }
             }
         }
         findViewById<ImageButton>(R.id.btnSendChat).setOnClickListener { sendAction() }
@@ -220,29 +319,6 @@ class MainActivity : AppCompatActivity() {
             } else false
         }
 
-        val toggleListenerAction = {
-            if (ChatStore.isListening.value) {
-                stopService(Intent(this, VoiceWakeService::class.java).apply {
-                    action = VoiceWakeService.ACTION_STOP
-                })
-            } else {
-                if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-                    != PackageManager.PERMISSION_GRANTED
-                ) {
-                    permLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
-                } else if (!ModelManager.isModelReady(this)) {
-                    Toast.makeText(this, "Download offline model in Setup first.", Toast.LENGTH_SHORT).show()
-                    selectTab(chat = false)
-                } else {
-                    ContextCompat.startForegroundService(
-                        this,
-                        Intent(this, VoiceWakeService::class.java).apply {
-                            action = VoiceWakeService.ACTION_START
-                        }
-                    )
-                }
-            }
-        }
         btnToggleWake.setOnClickListener { toggleListenerAction() }
         findViewById<ImageView>(R.id.btnMicQuick).setOnClickListener { toggleListenerAction() }
 
@@ -253,6 +329,34 @@ class MainActivity : AppCompatActivity() {
         observeFlows()
         refreshStatuses()
         handleOAuthCallbackIfPresent(intent)
+    }
+
+    private fun toggleListenerAction() {
+        if (ChatStore.isListening.value) {
+            stopService(Intent(this, VoiceWakeService::class.java).apply {
+                action = VoiceWakeService.ACTION_STOP
+            })
+        } else {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                val perms = mutableListOf(Manifest.permission.RECORD_AUDIO)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    perms.add(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                permLauncher.launch(perms.toTypedArray())
+                return
+            }
+            if (!ModelManager.isModelReady(this)) {
+                Toast.makeText(this, "Download offline model in Setup first.", Toast.LENGTH_SHORT).show()
+                selectTab(chat = false)
+                return
+            }
+            ContextCompat.startForegroundService(
+                this,
+                Intent(this, VoiceWakeService::class.java).apply { action = VoiceWakeService.ACTION_START }
+            )
+        }
     }
 
     private fun startModelDownload(variant: ModelManager.WhisperVariant) {
@@ -308,7 +412,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.btnSendChat).background = HudSendRingDrawable(d)
 
         // Setup v2 chamfered HUD cards
-        val cards = listOf(R.id.cardListener, R.id.cardOverlay, R.id.cardAi, R.id.cardSystem, R.id.cardMcp)
+        val cards = listOf(R.id.cardListener, R.id.cardOverlay, R.id.cardAi, R.id.cardStt, R.id.cardSystem, R.id.cardMcp)
         for (id in cards) {
             findViewById<View>(id).background = HudPanelDrawable(cornerCutPx = 16f * d)
         }
@@ -322,6 +426,12 @@ class MainActivity : AppCompatActivity() {
             R.id.btnSaveWakeWord,
             R.id.btnOverlayPerm,
             R.id.btnToggleVoiceReply,
+            R.id.btnToggleTalkingMode,
+            R.id.btnToggleSttMode,
+            R.id.btnSaveStt,
+            R.id.btnOemAppInfo,
+            R.id.btnOemPerms,
+            R.id.btnOemBattery,
             R.id.btnDownloadModelMulti,
             R.id.btnAddMcpServer
         )
@@ -405,7 +515,6 @@ class MainActivity : AppCompatActivity() {
                     row.addView(chip)
                 }
                 else -> {
-                    // Assistant bubble with glowing bot avatar badge matching 66008.png
                     val card = LinearLayout(this).apply {
                         orientation = LinearLayout.HORIZONTAL
                         gravity = Gravity.CENTER_VERTICAL
@@ -481,12 +590,29 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun updateTalkingTtsNote(modelName: String) {
+        val enabled = Prefs.isTalkingModeEnabled(this)
+        if (!enabled) {
+            tvTalkingTtsNote.text = "Talking Mode OFF — voice uses Normal Chat model + local TTS"
+            tvTalkingTtsNote.setTextColor(Color.parseColor("#88A9BF"))
+            return
+        }
+        val nativeLive = VoiceModePolicy.isNativeLiveAudioModel(modelName)
+        if (nativeLive) {
+            tvTalkingTtsNote.text = "● Native live audio model detected — local TTS skipped automatically"
+            tvTalkingTtsNote.setTextColor(Color.parseColor("#4ADE80"))
+        } else {
+            tvTalkingTtsNote.text = "● Text model — replies spoken via bundled Piper / Android TTS"
+            tvTalkingTtsNote.setTextColor(Color.parseColor("#5CEEFF"))
+        }
+    }
+
     private fun refreshStatuses() {
         val d = resources.displayMetrics.density
         val selected = ModelManager.getSelectedVariant(this)
-        val voskOk = ModelManager.isVoskReady(this)
-        val enReady = voskOk && ModelManager.isVariantReady(this, ModelManager.WhisperVariant.EN)
-        val multiReady = voskOk && ModelManager.isVariantReady(this, ModelManager.WhisperVariant.MULTI)
+        val wakeOk = ModelManager.isVoskReady(this)
+        val enReady = wakeOk && ModelManager.isVariantReady(this, ModelManager.WhisperVariant.EN)
+        val multiReady = wakeOk && ModelManager.isVariantReady(this, ModelManager.WhisperVariant.MULTI)
         val modelOk = if (selected == ModelManager.WhisperVariant.EN) enReady else multiReady
 
         tvModelStatus.text = if (modelOk) {
@@ -501,7 +627,7 @@ class MainActivity : AppCompatActivity() {
 
         btnDownloadModel.isEnabled = !enActive
         btnDownloadModel.alpha = if (enActive) 0.6f else 1f
-        btnDownloadModel.text = if (enActive) "English-only ✓" else "English-only (~1 GB)"
+        btnDownloadModel.text = if (enActive) "English-only ✓" else "English-only (~375 MB)"
         btnDownloadModel.background = HudButtonDrawable(
             cornerCutPx = 10f * d,
             primary = !enActive && !multiActive
@@ -509,7 +635,7 @@ class MainActivity : AppCompatActivity() {
 
         btnDownloadModelMulti.isEnabled = !multiActive
         btnDownloadModelMulti.alpha = if (multiActive) 0.6f else 1f
-        btnDownloadModelMulti.text = if (multiActive) "Multilingual ✓" else "Multilingual (~1 GB)"
+        btnDownloadModelMulti.text = if (multiActive) "Multilingual ✓" else "Multilingual (~375 MB)"
         btnDownloadModelMulti.background = HudButtonDrawable(
             cornerCutPx = 10f * d,
             primary = false
@@ -524,6 +650,23 @@ class MainActivity : AppCompatActivity() {
         } else {
             "Jarvis Voice Reply (TTS): OFF"
         }
+
+        btnToggleTalkingMode.text = if (Prefs.isTalkingModeEnabled(this)) {
+            "Talking Mode (2nd Model): ON"
+        } else {
+            "Talking Mode (2nd Model): OFF"
+        }
+        updateTalkingTtsNote(etLiveModel.text.toString().ifBlank { Prefs.getLiveModel(this) })
+
+        val isCloudStt = Prefs.getSttMode(this) == Prefs.STT_MODE_CLOUD
+        btnToggleSttMode.text = if (isCloudStt) {
+            "Stage 2 STT: CLOUD (Whisper fallback)"
+        } else {
+            "Stage 2 STT: OFFLINE (Local Whisper)"
+        }
+
+        val oem = OemPermissionHelper.guidance()
+        tvOemGuidance.text = "${oem.manufacturer}: ${oem.summary}"
 
         renderCapabilityRows()
         renderMcpSection()
@@ -616,9 +759,7 @@ class MainActivity : AppCompatActivity() {
             "battery" -> {
                 val pm = getSystemService(PowerManager::class.java)
                 if (!pm.isIgnoringBatteryOptimizations(packageName)) {
-                    startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                        data = Uri.parse("package:$packageName")
-                    })
+                    OemPermissionHelper.openIgnoreBatteryOptimizations(this)
                 } else {
                     Toast.makeText(this, "Battery optimization already disabled.", Toast.LENGTH_SHORT).show()
                 }
@@ -757,7 +898,6 @@ class MainActivity : AppCompatActivity() {
             mcpServersContainer.addView(row)
         }
 
-        // Trusted "Yes and always (low)" allowlist entries
         val allowed = McpStore.listAlwaysAllowedTools(this).sorted()
         mcpAllowlistContainer.removeAllViews()
         if (allowed.isNotEmpty()) {
