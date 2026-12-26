@@ -15,7 +15,6 @@ import java.io.EOFException
 import java.io.OutputStream
 import java.net.Socket
 import java.net.URI
-import java.net.URLEncoder
 import java.security.SecureRandom
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -30,6 +29,7 @@ import javax.net.ssl.SSLSocketFactory
  * Security:
  * - Enforces `wss://` for all remote endpoints (`ws://` permitted only for localhost dev).
  * - Rejects embedded URL credentials (`user:pass@host`).
+ * - Sends the API key via the `x-goog-api-key` HTTP header (required for newer `AQ.` auth keys).
  */
 class GeminiLiveClient(
     private val endpointUrl: String,
@@ -46,6 +46,7 @@ class GeminiLiveClient(
     private val random = SecureRandom()
     private val connected = AtomicBoolean(false)
     private val closingByClient = AtomicBoolean(false)
+    private val errorReported = AtomicBoolean(false)
     private val setupCompleteFlag = AtomicBoolean(false)
     private val setupLatch = CountDownLatch(1)
     private val writeLock = Any()
@@ -129,6 +130,7 @@ class GeminiLiveClient(
                 onTurnComplete = onTurnComplete,
                 onError = { err ->
                     toolScope.cancel()
+                    ChatStore.add("tool", "Live fallback: $err")
                     onError(err)
                 }
             )
@@ -159,9 +161,7 @@ class GeminiLiveClient(
         val port = if (rawUri.port != -1) rawUri.port else if (useTls) 443 else 80
         val basePath = rawUri.rawPath.orEmpty().ifEmpty { "/" }
         val existingQuery = rawUri.rawQuery.orEmpty()
-        val keyParam = if (apiKey.isNotBlank()) "key=${URLEncoder.encode(apiKey, "UTF-8")}" else ""
-        val fullQuery = listOf(existingQuery, keyParam).filter { it.isNotBlank() }.joinToString("&")
-        val requestTarget = if (fullQuery.isNotBlank()) "$basePath?$fullQuery" else basePath
+        val requestTarget = if (existingQuery.isNotBlank()) "$basePath?$existingQuery" else basePath
 
         val sock = if (useTls) {
             SSLSocketFactory.getDefault().createSocket(host, port)
@@ -187,6 +187,9 @@ class GeminiLiveClient(
             append("Connection: Upgrade\r\n")
             append("Sec-WebSocket-Key: ").append(wsKey).append("\r\n")
             append("Sec-WebSocket-Version: 13\r\n")
+            if (apiKey.isNotBlank()) {
+                append("x-goog-api-key: ").append(apiKey).append("\r\n")
+            }
             append("\r\n")
         }
         out.write(handshake.toByteArray(Charsets.US_ASCII))
@@ -202,6 +205,7 @@ class GeminiLiveClient(
         }
 
         closingByClient.set(false)
+        errorReported.set(false)
         connected.set(true)
 
         readerThread = Thread({ readLoop(input) }, "GeminiLiveReader").also {
@@ -222,7 +226,7 @@ class GeminiLiveClient(
         }
     }.onFailure { err ->
         close()
-        onError(err.message ?: "Live WebSocket connection failed")
+        reportErrorOnce(err.message ?: "Live WebSocket connection failed")
     }
 
     private fun sendSetupMessage() {
@@ -320,11 +324,17 @@ class GeminiLiveClient(
         readerThread = null
     }
 
+    private fun reportErrorOnce(message: String) {
+        if (errorReported.compareAndSet(false, true)) {
+            onError(message)
+        }
+    }
+
     private fun failAndClose(message: String) {
         lastError = message
         setupLatch.countDown()
         if (!closingByClient.get()) {
-            onError(message)
+            reportErrorOnce(message)
         }
     }
 
